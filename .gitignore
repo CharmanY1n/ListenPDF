@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.venv/
+.tools/
+__pycache__/
+*.pyc
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/

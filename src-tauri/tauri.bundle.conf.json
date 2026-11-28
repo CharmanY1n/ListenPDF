@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "targets": ["nsis"],
+    "resources": {"binaries/listenpdf-engine/": "engine/"},
+    "windows": {"webviewInstallMode": {"type": "downloadBootstrapper"}, "nsis": {"installMode": "currentUser"}}
+  }
+}

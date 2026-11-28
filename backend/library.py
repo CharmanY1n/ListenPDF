@@ -1,0 +1,348 @@
+import asyncio
+from dataclasses import asdict
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+from uuid import uuid4
+
+from backend.audio import AudioCache, Scheduler, SpeechConfig
+from backend.pdf_reader import parse_pdf
+from backend.providers import EdgeProvider, KokoroProvider, merge_mp3
+
+DEFAULTS = {
+    "provider": "edge", "voice": "en-US-GuyNeural", "speed": 85, "playback_rate": 1,
+    "mode": "academic", "parser": "pymupdf", "mineru": "", "theme": "system",
+}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, added REAL NOT NULL, opened REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS editions (
+    doc TEXT REFERENCES documents(id) ON DELETE CASCADE, profile TEXT, metadata TEXT NOT NULL,
+    PRIMARY KEY (doc, profile)
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    doc TEXT, profile TEXT, position INTEGER, content TEXT NOT NULL,
+    PRIMARY KEY (doc, profile, position),
+    FOREIGN KEY (doc, profile) REFERENCES editions(doc, profile) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS playback (
+    doc TEXT, profile TEXT, position INTEGER NOT NULL, seconds REAL NOT NULL, updated REAL NOT NULL,
+    PRIMARY KEY (doc, profile),
+    FOREIGN KEY (doc, profile) REFERENCES editions(doc, profile) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    doc TEXT, profile TEXT, config TEXT, position INTEGER, status TEXT NOT NULL, error TEXT,
+    PRIMARY KEY (doc, profile, config, position),
+    FOREIGN KEY (doc, profile) REFERENCES editions(doc, profile) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS audio (
+    name TEXT PRIMARY KEY, config TEXT NOT NULL, bytes INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+"""
+
+
+def store_pdf(source, directory):
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            with Path(source).open("rb") as original:
+                while data := original.read(1024 * 1024):
+                    file.write(data)
+                    digest.update(data)
+            file.close()
+            identifier = digest.hexdigest()
+            target = directory / (identifier + ".pdf")
+            created = not target.exists()
+            if created:
+                temporary.replace(target)
+            return identifier, target, created
+        finally:
+            file.close()
+            temporary.unlink(missing_ok=True)
+
+
+class Library:
+    def __init__(self, root):
+        self.root = root
+        self.documents = root / "documents"
+        self.documents.mkdir(parents=True, exist_ok=True)
+        self.database = sqlite3.connect(root / "library.sqlite3", isolation_level=None)
+        self.database.row_factory = sqlite3.Row
+        self.database.execute("PRAGMA foreign_keys = ON")
+        self.database.execute("PRAGMA journal_mode = WAL")
+        self.database.executescript(SCHEMA)
+        self.database.execute("UPDATE jobs SET status = 'CANCELLED' WHERE status = 'GENERATING'")
+        self.settings = DEFAULTS | {row["key"]: json.loads(row["value"])
+                                    for row in self.database.execute("SELECT * FROM settings")}
+        self.kokoro = KokoroProvider(root / "models")
+        self.cache = AudioCache(root / "audio", {"edge": EdgeProvider(), "kokoro": self.kokoro}, self.record_audio)
+        self.scheduler = Scheduler(self.cache, record=self.record_job)
+        self.operations = {}
+        self.operation_tasks = {}
+        self.active = None
+
+    def record_audio(self, path, config):
+        self.database.execute("INSERT OR REPLACE INTO audio VALUES (?,?,?)",
+                              (path.name, json.dumps(asdict(config)), path.stat().st_size))
+
+    def record_job(self, token, index, state):
+        if self.active and self.active["token"] == token:
+            entry = self.active
+            self.database.execute("INSERT OR REPLACE INTO jobs VALUES (?,?,?,?,?,?)", (
+                entry["id"], entry["profile"], entry["config"], index, state["status"], state["error"]
+            ))
+
+    def list_documents(self):
+        return [dict(row) for row in self.database.execute("""
+            SELECT id, name, opened, COALESCE((
+                SELECT position + 1 FROM playback WHERE doc = documents.id ORDER BY updated DESC LIMIT 1
+            ), 0) AS last_segment FROM documents ORDER BY opened DESC
+        """)]
+
+    def get_document(self, doc, profile):
+        row = self.database.execute(
+            "SELECT d.name, e.metadata FROM documents d JOIN editions e ON e.doc = d.id WHERE d.id = ? AND profile = ?",
+            (doc, profile),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Open and parse the document first.")
+        progress = self.database.execute("SELECT position, seconds FROM playback WHERE doc = ? AND profile = ?",
+                                         (doc, profile)).fetchone()
+        chunks = []
+        for item in self.database.execute("SELECT position, content FROM chunks WHERE doc = ? AND profile = ? ORDER BY position",
+                                          (doc, profile)):
+            index = item["position"]
+            chunks.append(json.loads(item["content"]) | {
+                "document_id": doc, "chunk_id": f"{doc}:{profile}:{index}", "chunk_index": index,
+                "audio_path": None, "duration_ms": None, "status": "PENDING",
+            })
+        return json.loads(row["metadata"]) | {
+            "id": doc, "profile": profile, "name": row["name"],
+            "path": str(self.documents / (doc + ".pdf")), "chunks": chunks,
+            "progress": dict(progress) if progress else {"position": 0, "seconds": 0},
+        }
+
+    async def prepare(self, progress, doc=None, source=None):
+        mode, parser, mineru = (self.settings[k] for k in ("mode", "parser", "mineru"))
+        parser_path = hashlib.sha256(mineru.encode()).hexdigest()[:12] if mineru and parser != "pymupdf" else ""
+        profile = f"2/{mode}/{parser}/{parser_path}"
+        created = False
+        if source:
+            source = Path(source)
+            if source.suffix.lower() != ".pdf":
+                raise ValueError("Choose a PDF file.")
+            doc, path, created = await asyncio.to_thread(store_pdf, source, self.documents)
+            name = source.name
+        else:
+            row = self.database.execute("SELECT name FROM documents WHERE id = ?", (doc,)).fetchone()
+            if row is None:
+                raise ValueError("This document is no longer in the library.")
+            name = row["name"]
+            path = self.documents / (doc + ".pdf")
+
+        try:
+            existing = self.database.execute("SELECT 1 FROM editions WHERE doc = ? AND profile = ?",
+                                             (doc, profile)).fetchone()
+            stored = self.get_document(doc, profile) if existing else None
+            failed_fallback = stored and parser == "auto" and stored["parser"] == "pymupdf" and any(
+                warning.startswith("MinerU fallback unavailable") for warning in stored["warnings"]
+            )
+            if not existing or failed_fallback:
+                parsed = await asyncio.to_thread(parse_pdf, path, mode, parser, mineru or None)
+                chunks = parsed.pop("chunks")
+                self.database.execute("BEGIN")
+                try:
+                    now = time.time()
+                    self.database.execute("INSERT OR IGNORE INTO documents VALUES (?,?,?,?)", (doc, name, now, now))
+                    self.database.execute("INSERT INTO editions VALUES (?,?,?) ON CONFLICT(doc, profile) "
+                                          "DO UPDATE SET metadata = excluded.metadata", (doc, profile, json.dumps(parsed)))
+                    if existing:
+                        self.database.execute("DELETE FROM chunks WHERE doc = ? AND profile = ?", (doc, profile))
+                        self.database.execute("DELETE FROM jobs WHERE doc = ? AND profile = ?", (doc, profile))
+                        if parsed["parser"] != stored["parser"]:
+                            self.database.execute("DELETE FROM playback WHERE doc = ? AND profile = ?", (doc, profile))
+                    self.database.executemany("INSERT INTO chunks VALUES (?,?,?,?)", (
+                        (doc, profile, index, json.dumps(chunk)) for index, chunk in enumerate(chunks)
+                    ))
+                    self.database.execute("COMMIT")
+                except Exception:
+                    self.database.execute("ROLLBACK")
+                    raise
+            self.database.execute("UPDATE documents SET opened = ? WHERE id = ?", (time.time(), doc))
+        except Exception:
+            if created and not self.database.execute("SELECT 1 FROM documents WHERE id = ?", (doc,)).fetchone():
+                path.unlink(missing_ok=True)
+            raise
+        return self.get_document(doc, profile)
+
+    def begin(self, kind, run, **args):
+        if kind in self.operation_tasks:
+            raise ValueError(f"A {kind} operation is already running.")
+        previous = next((key for key, value in self.operations.items() if value["kind"] == kind), None)
+        if previous:
+            self.operations.pop(previous)
+        token = uuid4().hex
+        state = {"kind": kind, "status": "running"}
+        self.operations[token] = state
+
+        def progress(**updates):
+            state.update(updates)
+
+        async def perform():
+            try:
+                state.update(status="done", result=await run(progress, **args))
+            except asyncio.CancelledError:
+                state.update(status="cancelled")
+                raise
+            except Exception as error:
+                state.update(status="error", error=str(error) or type(error).__name__)
+            finally:
+                self.operation_tasks.pop(kind, None)
+
+        self.operation_tasks[kind] = asyncio.create_task(perform())
+        return token
+
+    def settings_update(self, changes):
+        if not changes.keys() <= DEFAULTS.keys():
+            raise ValueError("Unknown setting.")
+        merged = self.settings | changes
+        SpeechConfig(*(merged[k] for k in ("provider", "voice", "speed")))
+        if (merged["mode"] not in {"original", "academic"} or merged["parser"] not in {"pymupdf", "auto", "mineru"}
+                or merged["theme"] not in {"light", "dark", "system"} or not isinstance(merged["mineru"], str)
+                or type(merged["playback_rate"]) not in (float, int) or not .5 <= merged["playback_rate"] <= 2):
+            raise ValueError("Invalid settings.")
+        self.database.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                                  ((key, json.dumps(value)) for key, value in changes.items()))
+        self.settings = merged
+        return merged
+
+    def speech_config(self, args):
+        return SpeechConfig(args["provider"], args["voice"], args["speed"])
+
+    def save(self, doc, profile, position, seconds):
+        if type(position) is not int or position < 0 or type(seconds) not in (int, float) or not 0 <= seconds < 86400:
+            raise ValueError("Invalid playback position.")
+        if self.database.execute("SELECT 1 FROM chunks WHERE doc = ? AND profile = ? AND position = ?",
+                                 (doc, profile, position)).fetchone():
+            self.database.execute("INSERT OR REPLACE INTO playback VALUES (?,?,?,?,?)",
+                                  (doc, profile, position, seconds, time.time()))
+            self.database.execute("UPDATE documents SET opened = ? WHERE id = ?", (time.time(), doc))
+
+    async def export(self, progress, doc, profile, config, destination):
+        target = Path(destination).resolve()
+        if target.suffix.lower() != ".mp3" or target.is_relative_to(self.root):
+            raise ValueError("Save the MP3 outside the application data directory.")
+        chunks = self.get_document(doc, profile)["chunks"]
+        if not chunks:
+            raise ValueError("There are no segments to export.")
+        paths = []
+        progress(done=0, total=len(chunks))
+        for item in chunks:
+            text = item["speech_text"]
+            path = self.cache.lookup(text, config)
+            if not path:
+                while self.scheduler.in_flight is not None:
+                    await asyncio.sleep(.1)
+                try:
+                    path = await self.cache.get(text, config)
+                except Exception as error:
+                    raise RuntimeError(f"Export stopped at segment {len(paths) + 1}. {error}") from error
+            paths.append(path)
+            progress(done=len(paths))
+        await merge_mp3(paths, target)
+        return str(target)
+
+    async def dispatch(self, action, args):
+        if action == "bootstrap":
+            return {"documents": self.list_documents(), "settings": self.settings, "model_ready": self.kokoro.ready()}
+        if action == "prepare":
+            return self.begin("parse", self.prepare, **args)
+        if action == "operation":
+            return self.operations[args["token"]]
+        if action == "documents":
+            return self.list_documents()
+        if action == "settings":
+            return self.settings_update(args)
+        if action == "save":
+            return self.save(**args)
+        if action == "start":
+            doc, profile, token = (args[k] for k in ("id", "profile", "token"))
+            config = self.speech_config(args)
+            chunks = self.get_document(doc, profile)["chunks"]
+            await self.scheduler.stop()
+            self.active = {"id": doc, "profile": profile, "token": token, "config": json.dumps(asdict(config))}
+            await self.scheduler.start(token, [item["speech_text"] for item in chunks], config, args["index"])
+            return self.states()
+        if action in {"states", "focus", "retry", "stop"}:
+            if not self.active or self.active["token"] != args["token"]:
+                return None
+            if action == "focus":
+                await self.scheduler.focus(args["index"])
+            if action == "retry":
+                await self.scheduler.retry(args["index"])
+            if action == "stop":
+                await self.scheduler.stop()
+            return self.states(args.get("since", -1))
+        if action == "delete":
+            if "parse" in self.operation_tasks or "export" in self.operation_tasks:
+                raise ValueError("Wait for the active library operation before removing a document.")
+            doc = args["id"]
+            if not self.database.execute("SELECT 1 FROM documents WHERE id = ?", (doc,)).fetchone():
+                raise ValueError("This document is no longer in the library.")
+            if self.active and self.active["id"] == doc:
+                await self.scheduler.stop()
+                self.active = None
+            (self.documents / (doc + ".pdf")).unlink(missing_ok=True)
+            self.database.execute("DELETE FROM documents WHERE id = ?", (doc,))
+            return self.list_documents()
+        if action == "export":
+            return self.begin("export", self.export, doc=args["id"], profile=args["profile"],
+                              config=self.speech_config(args), destination=args["destination"])
+        if action == "download_model":
+            if self.kokoro.ready():
+                raise ValueError("Kokoro is already installed.")
+            return self.begin("model download", self.kokoro.download)
+        if action == "cancel_operation":
+            state = self.operations[args["token"]]
+            if state["kind"] in {"model download", "export"} and state["status"] == "running":
+                task = self.operation_tasks[state["kind"]]
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                state["status"] = "cancelled"
+                if self.operation_tasks.get(state["kind"]) is task:
+                    self.operation_tasks.pop(state["kind"])
+            return state
+        if action == "remove_model":
+            if "model download" in self.operation_tasks or "export" in self.operation_tasks:
+                raise ValueError("Cancel the download or export before removing the model.")
+            if self.scheduler.config and self.scheduler.config.provider == "kokoro":
+                await self.scheduler.stop()
+            await self.kokoro.unload()
+            return False
+        if action == "cache_size":
+            return sum(file.stat().st_size for file in self.cache.directory.glob("*.mp3"))
+        if action == "clear_cache":
+            if "export" in self.operation_tasks:
+                raise ValueError("Cancel the export before clearing cache.")
+            await self.scheduler.stop()
+            self.active = None
+            for path in self.cache.directory.glob("*.mp3"):
+                path.unlink(missing_ok=True)
+            self.database.execute("DELETE FROM audio")
+            self.database.execute("DELETE FROM jobs")
+            return 0
+        raise ValueError("Unknown desktop command.")
+
+    def states(self, since=-1):
+        scheduler = self.scheduler
+        return {"states": [state for state, changed_at in zip(scheduler.states, scheduler.changed_at)
+                           if changed_at > since],
+                "active": scheduler.active, "revision": scheduler.revision}
