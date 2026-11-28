@@ -72,3 +72,57 @@ class PdfTests(unittest.TestCase):
         self.assertEqual(len(item["source_spans"]), 2)
         for span in item["source_spans"]:
             self.assertTrue(item["original_text"][span["start"]:span["end"]])
+
+    def test_paper_front_matter_merges_title_and_keeps_body_superscript(self):
+        def write(pdf):
+            page = pdf.new_page()
+            for y, text in [(85, "Listening to Long Academic Papers"), (106, "with Accurate Playback")]:
+                width = pymupdf.get_text_length(text, fontname="hebo", fontsize=16)
+                page.insert_text(((page.rect.width - width) / 2, y), text, fontname="hebo", fontsize=16)
+            page.insert_text((220, 151), "Jane Roe", fontsize=12)
+            x = 220 + pymupdf.get_text_length("Jane Roe", fontsize=12)
+            page.insert_text((x, 147), "1", fontsize=8)
+            page.insert_text((172, 170), "2", fontsize=8)
+            page.insert_text((177, 170), "University of Example", fontsize=12)
+            page.insert_text((252, 215), "Abstract", fontname="hebo", fontsize=12)
+            page.insert_text((72, 250), "The body contains the expression x")
+            x = 72 + pymupdf.get_text_length("The body contains the expression x")
+            page.insert_text((x, 246), "2", fontsize=7)
+        result = self.parse(write)["chunks"]
+        self.assertEqual(result[0]["speech_text"], "Listening to Long Academic Papers with Accurate Playback")
+        self.assertEqual(len(result[0]["source_spans"]), 2)
+        self.assertEqual(result[1]["speech_text"], "Jane Roe")
+        self.assertIn("1", result[1]["original_text"])
+        self.assertEqual(result[2]["speech_text"], "University of Example")
+        self.assertIn("x2", result[-1]["speech_text"])
+        self.assertIn("Jane Roe1", [item["speech_text"] for item in self.parse(write, "original")["chunks"]])
+
+    def test_section_index_uses_playable_chunk_positions(self):
+        def write(pdf):
+            first = pdf.new_page()
+            first.insert_text((75, 110), "1 Introduction", fontname="hebo")
+            first.insert_text((75, 145), "A body paragraph introduces the study.")
+            first.insert_text((75, 175), "Figure 1. The results overview.", fontname="hebo")
+            first.insert_text((75, 220), "1.1 Research questions", fontname="hebo")
+            second = pdf.new_page()
+            second.insert_text((75, 110), "Study design")
+            second.insert_text((75, 145), "A separate paragraph describes the study design.")
+            pdf.set_toc([[1, "Study design", 2]])
+        result = self.parse(write)
+        sections = result["sections"]
+        self.assertEqual([(item["title"], item["level"], item["page"]) for item in sections],
+                         [("1 Introduction", 1, 1), ("1.1 Research questions", 2, 1), ("Study design", 1, 2)])
+        self.assertEqual([result["chunks"][item["index"]]["speech_text"] for item in sections],
+                         ["1 Introduction", "1.1 Research questions", "Study design"])
+
+    def test_chinese_pdf_joins_wrapped_text_and_preserves_mixed_content(self):
+        def write(pdf):
+            page = pdf.new_page()
+            page.insert_text((72, 106), "中文段落跨行\n时应连续朗读。保留 PDF 和 12.5%，\n并保留标点！", fontname="china-s", fontsize=12)
+        result = self.parse(write)
+        speech = " ".join(chunk["speech_text"] for chunk in result["chunks"])
+        self.assertIn("中文段落跨行时应连续朗读。", speech)
+        self.assertIn("PDF", speech)
+        self.assertIn("12.5%", speech)
+        self.assertIn("，并保留标点！", speech)
+        self.assertFalse(any("little or no extractable" in note for note in result["warnings"]))

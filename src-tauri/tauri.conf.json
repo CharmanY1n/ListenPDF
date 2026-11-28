@@ -1,6 +1,6 @@
 {
   "productName": "ListenPDF",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "identifier": "com.listenpdf.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

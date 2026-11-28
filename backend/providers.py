@@ -2,6 +2,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from importlib.metadata import version
+import os
 from pathlib import Path
 import ssl
 import subprocess
@@ -121,7 +122,7 @@ class KokoroProvider:
             if not self.ready():
                 raise ValueError("Download the Kokoro model in Settings before synthesizing.")
             options = ort.SessionOptions()
-            options.intra_op_num_threads = 4
+            options.intra_op_num_threads = min(8, max(1, (os.cpu_count() or 2) // 2))
             session = ort.InferenceSession(str(self.directory / "kokoro-v1.0.int8.onnx"),
                                            sess_options=options, providers=["CPUExecutionProvider"])
             self.engine = Kokoro.from_session(session, str(self.directory / "voices-v1.0.bin"))

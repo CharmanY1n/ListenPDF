@@ -19,3 +19,20 @@ PDF 解析以 PyMuPDF 文字块为基础，保留边界框、字体及阅读顺�
 本次构建使用工作区内的 LLVM-MinGW 和 Rust 自带 Windows 链接库。项目脚本保留 MSVC 作为常规构建目标。冻结引擎以官方 CPython 3.13 构建，安装时随应用写入独立的 engine 目录。安装包包括 Windows 运行时所需的 DLL。缺少 WebView2 时，安装程序从微软获取引导程序。
 
 播放状态按会话和版本增量传输。Python 直接写入 APPLOCALDATA 下的 SQLite，React 在跳段、暂停、切文档和关闭窗口时保存进度，播放时也定期保存。PDF.js 在工作线程解析文档，前端只重绘当前页，段落位置由渲染视口投影。ASCII 文件哈希用于 PDF 和 MP3 磁盘路径，可导入中文文件名。
+
+## 链接导入
+
+PDF 链接和 DOI 共用一个入口。DOI 首先查询 OpenAlex 的开放版本，无法取得 PDF 时提供原站入口。下载只发出公开 HTTP 请求，逐跳检查重定向地址，限制大小和总耗时。只有通过 PDF 识别及解析的内容才进入既有 SHA-256 去重和文档库流程。站点搜索可复用同一个导入流程。 [OpenAlex 全文位置](https://help.openalex.org/data/locations/)
+
+arXiv 通过官方查询接口返回 Atom 结果，使用记录中的版本号下载 PDF。两次搜索至少间隔三秒。「导入 PDF」弹窗提供来源选择。Zotero 的选项只读取固定本机地址上「我的文库」和附件路径。
+
+Zotero 右键插件传入用户所选的绝对 PDF 路径。Tauri 单实例插件把二次启动请求转给已运行的窗口，窗口空闲时调用本地导入流程。播放进度由 ListenPDF 保存，文献、笔记和引用由 Zotero 管理。 [Zotero 本地 API](https://www.zotero.org/support/dev/web_api/v3/local_api) · [Zotero 插件开发](https://www.zotero.org/support/dev/zotero_7_for_developers)
+
+## 后续设计草案
+
+- **首页结构。** 用首页的位置、字号、行距和文字样式识别标题及作者区，保留行和文字跨度级的坐标与上标标记。作者区和单位行分别识别编号，其中单位行行首的机构编号可能没有上标标记。根据这些结构生成 Academic 朗读文本，原文及坐标继续用于展示和定位。
+- **点播定位。** 从 PDF 书签、编号标题和版式提取章节层级，维护章节、正文段落、源页坐标与现有音频段之间的映射。点击章节定位到该节开头，点击正文段落定位到对应音频段，两种入口共用现有跳转与优先生成队列。
+- **图表引用。** 以现有朗读段和原文坐标匹配编号明确的图表。跨页引用可跳至图注，同编号出现多个候选时避免错误跳转。图注收听复用语音缓存和试听通道，正文位置沿用现有进度。自动插播和图表理解待试用后确定。
+- **术语查询。** 优先从当前段附近找文档明示的缩写全称和定义。查询在本地执行，结果附原文坐标。可选模型可作为后续补充。
+- **无明确章节的语义分段（待定）。** 先评估现有版式与段落识别能否满足点播需求。如果仍需要跨段的语义分组，再考虑由模型建议边界和小标题，并把分组映射回原文段落。
+- **模型服务（待做）。** 语音合成复用现有 Provider 接口，内容解读另设适配器。配置包含服务类型、模型标识和可选服务地址，API 密钥保存到系统凭据存储。OpenAI 与 Anthropic 按各自 API 接入。Ollama 等本地服务可通过其支持的 OpenAI 兼容接口接入解读。语音缓存键需包含供应商、模型和语音等影响输出的设置。实现首个需要解读的功能时随附最小适配器示例，供社区据此扩展。 [OpenAI 语音合成](https://developers.openai.com/api/docs/guides/text-to-speech) · [Claude 模型能力](https://platform.claude.com/docs/en/models/overview) · [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)

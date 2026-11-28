@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { call, fileSize, message, voices, waitForOperation, type Operation, type Settings } from './library';
+import { VoiceSelect } from './VoiceSelect';
+import { translator } from './i18n';
 
 type Props = {
   settings: Settings;
@@ -16,6 +18,7 @@ export function SettingsPanel({ settings, modelReady, apply, clearCache, setMode
   const [task, setTask] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const t = translator(draft.ui_language);
   const patch = (changes: Partial<Settings>) => setDraft(previous => ({ ...previous, ...changes }));
 
   async function download() {
@@ -39,52 +42,59 @@ export function SettingsPanel({ settings, modelReady, apply, clearCache, setMode
   }
 
   return <div className="settings-shade" onClick={() => { if (!busy) close(); }}>
-    <form className="settings card" aria-label="Settings" onClick={e => e.stopPropagation()}
+    <form className="settings card" aria-label={t('Settings')} onClick={e => e.stopPropagation()}
       onSubmit={e => { e.preventDefault(); void run(async () => { await apply(draft); close(); }); }}>
-      <div className="heading-row"><h2>Settings</h2><button type="button" onClick={close} disabled={busy}>Close</button></div>
+      <div className="heading-row"><h2>{t('Settings')}</h2><button type="button" onClick={close} disabled={busy}>{t('Close')}</button></div>
       <div className="fields">
-        <label>Speech engine<select value={draft.provider} onChange={e => {
+        <label>{t('Language / 界面语言')}<select value={draft.ui_language}
+          onChange={e => patch({ ui_language: e.target.value as Settings['ui_language'] })}>
+          <option value="en">English</option><option value="zh">简体中文</option>
+        </select></label>
+        <label>{t('Speech engine')}<select value={draft.provider} onChange={e => {
           const provider = e.target.value as Settings['provider'];
           patch({ provider, voice: voices[provider][0][0] });
-        }}><option value="edge">Edge · Online</option><option value="kokoro">Kokoro · Local</option></select></label>
-        <label>Voice<select value={draft.voice} onChange={e => patch({ voice: e.target.value })}>
-          {voices[draft.provider].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label>
-        <label>Generation speed · {(draft.speed / 100).toFixed(2)}×
+        }}><option value="edge">{t('Edge · Online')}</option><option value="kokoro">{t('Kokoro · Local')}</option></select></label>
+        <label>{t('Voice')}<VoiceSelect provider={draft.provider} language={draft.ui_language} value={draft.voice}
+          onChange={e => patch({ voice: e.target.value })} /></label>
+        <label>{t('Generation speed · {speed}×', { speed: (draft.speed / 100).toFixed(2) })}
           <input type="range" min="60" max="120" step="5" value={draft.speed} onChange={e => patch({ speed: +e.target.value })} />
         </label>
-        <label>Theme<select value={draft.theme} onChange={e => patch({ theme: e.target.value as Settings['theme'] })}>
-          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        <label>{t('Theme')}<select value={draft.theme} onChange={e => patch({ theme: e.target.value as Settings['theme'] })}>
+          <option value="system">{t('System')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option>
         </select></label>
-        <label>Reading mode<select value={draft.mode} onChange={e => patch({ mode: e.target.value as Settings['mode'] })}>
-          <option value="academic">Academic</option><option value="original">Original</option>
+        <label>{t('Reading mode')}<select value={draft.mode} onChange={e => patch({ mode: e.target.value as Settings['mode'] })}>
+          <option value="academic">{t('Academic')}</option><option value="original">{t('Original')}</option>
         </select></label>
-        <label>PDF parser<select value={draft.parser} onChange={e => patch({ parser: e.target.value as Settings['parser'] })}>
-          <option value="pymupdf">PyMuPDF</option><option value="auto">PyMuPDF with MinerU fallback</option><option value="mineru">MinerU 2.x</option>
+        <label>{t('PDF parser')}<select value={draft.parser} onChange={e => patch({ parser: e.target.value as Settings['parser'] })}>
+          <option value="pymupdf">PyMuPDF</option><option value="auto">{t('PyMuPDF with MinerU fallback')}</option><option value="mineru">MinerU 2.x</option>
         </select></label>
       </div>
-      {draft.parser !== 'pymupdf' && <label>MinerU executable (optional)
-        <input value={draft.mineru} placeholder="Use mineru from PATH" onChange={e => patch({ mineru: e.target.value })} />
+      {draft.parser !== 'pymupdf' && <label>{t('MinerU executable (optional)')}
+        <input value={draft.mineru} placeholder={t('Use mineru from PATH')} onChange={e => patch({ mineru: e.target.value })} />
       </label>}
-      <p className="quiet">{draft.provider === 'edge' ? 'Edge sends reading text to the online speech service.' : 'Kokoro synthesizes speech on your computer after model download.'}</p>
+      <p className="quiet">{t(draft.provider === 'edge'
+        ? 'Edge sends reading text to the online speech service.'
+        : 'Kokoro synthesizes speech on your computer after model download.')}</p>
       <div className="setting-line">
-        <div><strong>Kokoro voice model</strong><p className="quiet">{modelReady ? 'Installed' : model?.status === 'running'
-          ? (model.name ?? 'Connecting…') + (model.bytes ? ' · ' + fileSize(model.bytes) : '')
-          : 'Download about 136 MB'}</p></div>
-        {task ? <button type="button" onClick={() => void call('cancel_operation', { token: task }).catch(e => setNotice(message(e)))}>Cancel download</button>
+        <div><strong>{t('Kokoro voice model')}</strong><p className="quiet">{modelReady ? t('Installed') : model?.status === 'running'
+          ? (model.name ?? t('Connecting…')) + (model.bytes ? ' · ' + fileSize(model.bytes) : '')
+          : t('Download about 136 MB')}</p></div>
+        {task ? <button type="button" onClick={() => void call('cancel_operation', { token: task }).catch(e => setNotice(message(e)))}>{t('Cancel download')}</button>
           : modelReady ? <button type="button" disabled={busy} onClick={() => void run(async () => {
             await call('remove_model'); setModelReady(false);
-          })}>Remove model</button>
-          : <button type="button" disabled={busy} onClick={() => void download()}>Download</button>}
+          })}>{t('Remove model')}</button>
+          : <button type="button" disabled={busy} onClick={() => void download()}>{t('Download')}</button>}
       </div>
-      <div className="setting-line"><strong>Audio cache</strong><div className="button-row">
-        <button type="button" disabled={busy} onClick={() => void run(async () => setNotice(fileSize(await call<number>('cache_size')) + ' cached'))}>Check size</button>
+      <div className="setting-line"><strong>{t('Audio cache')}</strong><div className="button-row">
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          setNotice(t('{size} cached', { size: fileSize(await call<number>('cache_size')) }));
+        })}>{t('Check size')}</button>
         <button type="button" disabled={busy} onClick={() => {
-          if (window.confirm('Clear downloaded audio? Documents and playback progress will be kept.')) void run(clearCache);
-        }}>Clear</button>
+          if (window.confirm(t('Clear downloaded audio? Documents and playback progress will be kept.'))) void run(clearCache);
+        }}>{t('Clear')}</button>
       </div></div>
       {notice && <p role="status">{notice}</p>}
-      <button className="primary" disabled={busy} type="submit">Apply settings</button>
+      <button className="primary" disabled={busy} type="submit">{t('Apply settings')}</button>
     </form>
   </div>;
 }

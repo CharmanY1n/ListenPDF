@@ -15,6 +15,20 @@ REFERENCES = re.compile(r"(?:\d+[. ]+)?(?:references|bibliography|works cited)\s
 APPENDIX = re.compile(r"(?:appendix|supplementary material)\b.{0,80}", re.I)
 NUMBERED_CITATION = re.compile(r"(?<=[A-Za-z]) +\[(?:\d{1,3}|\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?:[,;]\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)+)\](?=[.,;:!?]|$)")
 AUTHOR_YEAR = re.compile(r" +\([A-Z][\w’'-]+(?: et al\.| (?:and|&) [A-Z][\w’'-]+)?[,]? (?:19|20)\d{2}[a-z]?\)")
+AUTHOR_MARK = re.compile(r"[0-9¹²³⁴⁵⁶⁷⁸⁹⁰,，*†‡]+")
+AFFILIATION = re.compile(r"(?<![^\W\d_])(?:university|institute|college|laborator(?:y|ies)|department|school|academy)\b", re.I)
+NAME_WORD = r"[^\W\d_]+(?:[’'.-][^\W\d_]+)*\.?"
+PERSON = re.compile(rf"{NAME_WORD}(?: +{NAME_WORD}){{1,5}}")
+SECTION_NUMBER = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)\.?\s+(?=[^\W\d_])")
+SECTION_NAMES = {"abstract", "introduction", "background", "related work", "method", "methods",
+                 "methodology", "experiment", "experiments", "experimental setup", "results",
+                 "discussion", "limitations", "conclusion", "conclusions", "references", "appendix",
+                 "摘要", "引言", "绪论", "相关工作", "研究方法", "实验", "实验结果", "讨论", "结论", "参考文献", "附录"}
+HAN = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af"
+CJK_PUNCTUATION = "，。！？、；：）】》」』“”‘’（）【《「『"
+HAN_SPACE = re.compile(rf"(?<=[{HAN}])\s+(?=[{HAN}{CJK_PUNCTUATION}])|"
+                       rf"(?<=[{CJK_PUNCTUATION}])\s+(?=[{HAN}])")
+SENTENCE_END = re.compile(r"""[.!?][”'"]?(?= )|[。！？；][”」』]?""")
 
 
 @dataclass
@@ -25,10 +39,75 @@ class Paragraph:
     lines: list
     font: str = ""
     size: float = 0
+    bold: bool = False
+    marks: tuple = ()
+    role: str = ""
 
     @property
     def text(self):
         return "\n".join(text for text, _ in self.lines)
+
+
+def source_marks(lines, size):
+    marks = []
+    for line_index, (text, _, spans) in enumerate(lines):
+        raw = "".join(span["text"] for span in spans)
+        position = len(raw.lstrip()) - len(raw)
+        for span in spans:
+            value = span["text"]
+            end = position + len(value)
+            if (AUTHOR_MARK.fullmatch(value.strip()) and span["size"] < size * .85
+                    and 0 <= position < end <= len(text)):
+                marked = bool(span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT)
+                starts_label = position == 0 or text[position - 1].isspace()
+                marks.append((line_index, position, end, marked, starts_label))
+            position = end
+    return tuple(marks)
+
+
+def mark_paper_front_matter(blocks, width, height):
+    abstract = next((i for i, block in enumerate(blocks)
+                     if block.bbox[1] < height * .46 and re.fullmatch(r"abstract\s*:?", block.text, re.I)), None)
+    if abstract is None:
+        return
+    header = blocks[:abstract]
+    centered = lambda block: abs((block.bbox[0] + block.bbox[2]) / 2 - width / 2) <= width * .12
+    candidates = [i for i, block in enumerate(header) if block.bold and centered(block)
+                  and block.bbox[1] < height * .24 and block.bbox[2] - block.bbox[0] > width * .24]
+    if not candidates:
+        return
+    start = max(candidates, key=lambda i: header[i].size)
+    title = header[start]
+    title.role = "title"
+    end = start + 1
+    while end < len(header):
+        previous, following = header[end - 1], header[end]
+        if (not centered(following) or following.font != title.font or abs(following.size - title.size) > .25
+                or not 0 < following.bbox[1] - previous.bbox[1] < title.size * 2
+                or following.bbox[1] - previous.bbox[3] > title.size * .7):
+            break
+        following.role = "title_continuation"
+        end += 1
+
+    authors_found = False
+    for block in header[end:]:
+        if block.size > title.size or block.bbox[1] - header[end - 1].bbox[3] > height * .13:
+            continue
+        if authors_found and AFFILIATION.search(block.text):
+            block.role = "affiliation"
+            continue
+        if AFFILIATION.search(block.text) or not any(mark[3] for mark in block.marks):
+            continue
+        cleaned_lines = []
+        for i, (text, _) in enumerate(block.lines):
+            for line, start, stop, marked, _ in reversed(block.marks):
+                if i == line and marked:
+                    text = text[:start] + text[stop:]
+            cleaned_lines.append(text)
+        names = [name.strip() for name in re.split(r"[,;]\s*|\s+and\s+", " ".join(cleaned_lines)) if name.strip()]
+        if names and all(PERSON.fullmatch(name) for name in names):
+            block.role = "authors"
+            authors_found = True
 
 
 def reading_order(blocks, width):
@@ -69,6 +148,8 @@ def extract(path):
             raise ValueError("Choose a valid PDF with at least one page.")
         if doc.needs_pass:
             raise ValueError("Remove the PDF password before importing.")
+        outline = [(level, label, page, getattr(destination.get("to"), "y", 0))
+                   for level, label, page, destination in doc.get_toc(simple=False) if page > 0]
         for page in doc:
             rect = page.rect * page.derotation_matrix
             sizes.append((rect.width, rect.height))
@@ -88,12 +169,15 @@ def extract(path):
                     box = tuple(func(b[i] for b in boxes) for i, func in enumerate((min, min, max, max)))
                     font = max((span for _, _, spans in group for span in spans), key=lambda span: len(span["text"]))
                     blocks.append(Paragraph(page.number + 1, len(blocks), box,
-                                            [(text, box) for text, box, _ in group], font["font"], font["size"]))
+                                            [(text, box) for text, box, _ in group], font["font"], font["size"],
+                                            bool(font["flags"] & pymupdf.TEXT_FONT_BOLD), source_marks(group, font["size"])))
             ordered, columns = reading_order(blocks, rect.width)
+            if not page.number:
+                mark_paper_front_matter(ordered, rect.width, rect.height)
             text = " ".join(block.text for block in blocks)
             notes = []
-            if len(re.findall(r"[A-Za-z]", text)) < 12:
-                notes.append("little or no extractable English text (scan, image or sparse page)")
+            if len(re.findall(rf"[A-Za-z{HAN}]", text)) < 12:
+                notes.append("little or no extractable text (scan, image or sparse page)")
             if "\ufffd" in text or any("\ue000" <= char <= "\uf8ff" for char in text):
                 notes.append("unrecognized or private-use glyphs")
             if len(re.findall(r"\w-\n\w", text)) >= 3:
@@ -109,7 +193,7 @@ def extract(path):
             if notes:
                 warnings.append(f"Page {page.number + 1}: " + "; ".join(notes) + ".")
             pages.extend(ordered)
-    return pages, sizes, warnings
+    return pages, sizes, warnings, outline
 
 
 def paragraphs_for_mode(blocks, sizes, mode):
@@ -144,6 +228,9 @@ def paragraph_groups(blocks, sizes):
     for block in blocks:
         if groups:
             previous = groups[-1][-1]
+            if block.role == "title_continuation" and previous.role in {"title", "title_continuation"}:
+                groups[-1].append(block)
+                continue
             height = sizes[previous.page - 1][1]
             if (block.page == previous.page + 1 and previous.bbox[3] >= height * .72
                     and block.bbox[1] <= sizes[block.page - 1][1] * .27
@@ -171,17 +258,24 @@ def replace_mapped(text, origins, pattern, replacement):
 
 
 def segment_group(group, mode, limit=550):
-    lines = [(block, box, text) for block in group for text, box in block.lines]
-    raw = "\n".join(text for _, _, text in lines)
-    ranges, start = [], 0
-    for block, box, text in lines:
+    lines = [(block, i, box, text) for block in group for i, (text, box) in enumerate(block.lines)]
+    raw = "\n".join(text for _, _, _, text in lines)
+    ranges, omitted, start = [], set(), 0
+    for block, line_index, box, text in lines:
         ranges.append((start, start + len(text), block, box))
+        if mode == "academic" and block.role in {"authors", "affiliation"}:
+            for line, lo, hi, is_super, starts_label in block.marks:
+                if line == line_index and (is_super or (block.role == "affiliation" and starts_label)):
+                    omitted.update(range(start + lo, start + hi))
         start += len(text) + 1
 
-    speech, origins = raw, list(range(len(raw)))
+    origins = [index for index in range(len(raw)) if index not in omitted]
+    speech = "".join(raw[index] for index in origins)
     rules = [(re.compile(r"[ﬀﬁﬂﬃﬄﬅﬆ]"), lambda match: unicodedata.normalize("NFKC", match[0])),
-             (re.compile(r"\u00ad\s*"), ""), (re.compile(r"(?<=[a-z]{3})-\n(?=[a-z]{3})"), ""),
-             (re.compile(r"\s+"), " ")]
+             (re.compile(r"\u00ad\s*"), "")]
+    hyphen_break = r"(?<=-)\n(?=\w)" if group[0].role == "title" else r"(?<=[a-z]{3})-\n(?=[a-z]{3})"
+    rules.append((re.compile(hyphen_break), ""))
+    rules.extend(((HAN_SPACE, ""), (re.compile(r"\s+"), " ")))
     if mode == "academic":
         rules += [(NUMBERED_CITATION, ""), (AUTHOR_YEAR, ""), (re.compile(r" +(?=[.,;:!?])"), "")]
     for pattern, replacement in rules:
@@ -192,13 +286,15 @@ def segment_group(group, mode, limit=550):
     while cursor < len(speech):
         end = min(cursor + limit, len(speech))
         if end < len(speech):
-            full_sentence = list(re.finditer(r"[.!?][”'\"]?(?= )", speech[cursor:end]))
-            if full_sentence and full_sentence[-1].end() >= limit // 3:
-                end = cursor + full_sentence[-1].end()
+            full_sentence = list(SENTENCE_END.finditer(speech, cursor, end))
+            if full_sentence and full_sentence[-1].end() >= cursor + limit // 3:
+                end = full_sentence[-1].end()
             else:
                 space = speech.rfind(" ", cursor, end)
-                if space > cursor:
+                if space >= cursor + limit // 3:
                     end = space
+        while end < len(origins) and origins[end] == origins[end - 1]:
+            end += 1
         next_cursor = end
         while next_cursor < len(speech) and speech[next_cursor].isspace():
             next_cursor += 1
@@ -258,14 +354,55 @@ def mineru_blocks(path, sizes, command=None):
         if text.strip() and isinstance(bbox, list) and len(bbox) == 4:
             width, height = sizes[page]
             box = tuple(value * scale / 1000 for value, scale in zip(bbox, (width, height, width, height)))
-            blocks.append(Paragraph(page + 1, i, box, [(text.strip(), box)]))
+            blocks.append(Paragraph(page + 1, i, box, [(text.strip(), box)], bold=bool(item.get("text_level"))))
     if not blocks:
         raise ValueError("MinerU found no readable text with page coordinates.")
     return blocks
 
 
+def document_sections(blocks, chunks, outline):
+    first_chunk, by_page = {}, defaultdict(list)
+    for index, chunk in enumerate(chunks):
+        first_span_on_page = {}
+        for span in chunk["source_spans"]:
+            first_chunk.setdefault((span["page"], span["paragraph_id"]), index)
+            first_span_on_page.setdefault(span["page"], span["bbox"][1])
+        for page, top in first_span_on_page.items():
+            by_page[page].append((index, top))
+
+    indexed, labels = {}, {}
+    for block in blocks:
+        index = first_chunk.get((block.page, block.number))
+        if index is None:
+            continue
+        label = " ".join(block.text.split())
+        if not 2 <= len(label) <= 110:
+            continue
+        key = re.sub(r"[^\w]", "", label.casefold())
+        labels.setdefault((block.page, key), index)
+        if not block.bold or block.role or len(block.lines) > 3 or label.endswith((".", ",", ";")):
+            continue
+        number = SECTION_NUMBER.match(label)
+        if number and len(label[number.end():].split()) <= 12:
+            normalized = number[1] + " " + label[number.end():].strip()
+            indexed.setdefault(index, {"title": normalized, "level": number[1].count(".") + 1,
+                                       "page": block.page, "index": index})
+        elif label.casefold().rstrip(":") in SECTION_NAMES:
+            indexed.setdefault(index, {"title": label, "level": 1, "page": block.page, "index": index})
+
+    for level, label, page, top in outline:
+        if not by_page[page] or not label.strip():
+            continue
+        key = re.sub(r"[^\w]", "", label.casefold())
+        index = labels.get((page, key))
+        if index is None:
+            index, _ = min(by_page[page], key=lambda entry: abs(entry[1] - top))
+        indexed[index] = {"title": label.strip(), "level": level, "page": page, "index": index}
+    return [indexed[index] for index in sorted(indexed)]
+
+
 def parse_pdf(path, mode, parser="pymupdf", command=None):
-    blocks, sizes, warnings = extract(path)
+    blocks, sizes, warnings, outline = extract(path)
     used_parser = "pymupdf"
     if parser == "mineru":
         blocks = mineru_blocks(path, sizes, command)
@@ -282,4 +419,5 @@ def parse_pdf(path, mode, parser="pymupdf", command=None):
     chunks = [chunk for group in groups for chunk in segment_group(group, mode)]
     if not chunks:
         warnings.append("No readable segments. Try Original mode or use MinerU to recognize scanned text.")
-    return {"pages": len(sizes), "parser": used_parser, "warnings": warnings, "chunks": chunks}
+    return {"pages": len(sizes), "parser": used_parser, "warnings": warnings, "chunks": chunks,
+            "sections": document_sections(blocks, chunks, outline)}

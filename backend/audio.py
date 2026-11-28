@@ -15,11 +15,11 @@ class SpeechConfig:
 
     def __post_init__(self):
         voices = {
-            "edge": ("en-US-GuyNeural", "en-US-JennyNeural"),
+            "edge": ("en-US-GuyNeural", "en-US-JennyNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"),
             "kokoro": ("am_michael", "af_heart"),
         }
         if self.voice not in voices.get(self.provider, ()):
-            raise ValueError("Choose an English voice for the selected engine.")
+            raise ValueError("Choose a voice supported by the selected engine.")
         if type(self.speed) is not int or not 60 <= self.speed <= 120:
             raise ValueError("Generation speed must be between 60% and 120%.")
 

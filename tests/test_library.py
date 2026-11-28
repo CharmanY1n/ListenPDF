@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -30,13 +31,14 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(Path(first["path"]).is_file())
             self.assertEqual(len(first["chunks"]), 1)
             app.save(first["id"], first["profile"], 0, 2.1)
-            app.settings_update({"playback_rate": 1.25})
+            app.settings_update({"playback_rate": 1.25, "ui_language": "zh"})
             app.database.close()
 
             reopened = Library(root / "data")
             again = await prepare(reopened, doc=first["id"])
             self.assertEqual(again["progress"], {"position": 0, "seconds": 2.1})
             self.assertEqual(reopened.settings["playback_rate"], 1.25)
+            self.assertEqual(reopened.settings["ui_language"], "zh")
             self.assertEqual(await reopened.dispatch("delete", {"id": first["id"]}), [])
             self.assertFalse(Path(first["path"]).exists())
             self.assertFalse(reopened.database.execute("SELECT 1 FROM playback").fetchone())
@@ -50,3 +52,27 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["status"], "cancelled")
             self.assertNotIn("export", app.operation_tasks)
             app.database.close()
+
+    async def test_parser_upgrade_restores_progress_at_same_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "paper.pdf"
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.insert_text((80, 120), "The introduction is the first segment.")
+                page.insert_text((80, 180), "This is the segment that was partially read.")
+                pdf.save(source)
+            app = Library(root / "library")
+            try:
+                first = await app.prepare(lambda **_: None, source=str(source))
+                doc, profile = first["id"], first["profile"]
+                legacy = "2/" + profile.split("/", 1)[1]
+                app.database.execute("INSERT INTO editions VALUES (?,?,?)", (doc, legacy, json.dumps({"parser": "pymupdf"})))
+                app.database.execute("INSERT INTO chunks VALUES (?,?,?,?)",
+                                     (doc, legacy, 2, json.dumps(first["chunks"][1])))
+                app.save(doc, legacy, 2, 3.25)
+                app.database.execute("DELETE FROM editions WHERE doc = ? AND profile = ?", (doc, profile))
+                restored = await app.prepare(lambda **_: None, doc=doc)
+                self.assertEqual(restored["progress"], {"position": 1, "seconds": 3.25})
+            finally:
+                app.database.close()

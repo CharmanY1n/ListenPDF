@@ -4,14 +4,50 @@ use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::Mutex,
 };
-use tauri::Manager;
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Default)]
 struct Backend(Mutex<Option<Engine>>);
+
+#[derive(Default)]
+struct ZoteroImports(Mutex<Vec<String>>);
+
+fn zotero_argument(args: &[String]) -> Option<&str> {
+    let [_, flag, value] = args else {
+        return None;
+    };
+    let path = Path::new(value);
+    if flag == "--zotero-pdf"
+        && path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("pdf"))
+    {
+        return Some(value);
+    }
+    None
+}
+
+fn queue_zotero_import(app: &AppHandle, args: &[String]) {
+    if let Some(path) = zotero_argument(args) {
+        if let Ok(mut pending) = app.state::<ZoteroImports>().0.lock() {
+            if !pending.iter().any(|item| item == path) {
+                pending.push(path.to_owned());
+            }
+        }
+        let _ = app.emit("zotero-import", ());
+    }
+}
+
+#[tauri::command]
+fn take_zotero_imports(state: tauri::State<'_, ZoteroImports>) -> Result<Vec<String>, String> {
+    let mut pending = state.0.lock().map_err(|error| error.to_string())?;
+    Ok(std::mem::take(&mut *pending))
+}
 
 struct Engine {
     child: Child,
@@ -155,9 +191,21 @@ async fn library(app: tauri::AppHandle, action: String, args: Value) -> Result<V
 
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            queue_zotero_import(app, &args);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(Backend::default())
+        .manage(ZoteroImports::default())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![library])
+        .setup(|app| {
+            queue_zotero_import(app.handle(), &std::env::args().collect::<Vec<_>>());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![library, take_zotero_imports])
         .build(tauri::generate_context!())
         .expect("ListenPDF failed to initialize");
     app.run(|app, event| {

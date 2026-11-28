@@ -1,15 +1,21 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ImportDialog } from './ImportDialog';
 import { PdfViewer } from './PdfViewer';
 import { SettingsPanel } from './SettingsPanel';
+import { TermLookup } from './TermLookup';
+import { VoiceSelect } from './VoiceSelect';
+import { translator } from './i18n';
 import { call, defaultSettings, message, voices, waitForOperation,
-  type Document, type LibraryItem, type Operation, type Session, type Settings } from './library';
+  type Caption, type Document, type ImportRequest, type LibraryItem, type Operation, type Session, type Settings, type Span } from './library';
 import './style.css';
 
 type Snapshot = Omit<Session, 'token'>;
+type PreviewRequest = { id?: string; key: 'voice' | number; resumeBody: boolean };
 const NO_SPANS: never[] = [];
 
 function clock(seconds: number) {
@@ -21,6 +27,8 @@ function App() {
   const [documents, setDocuments] = useState<LibraryItem[]>([]);
   const [doc, setDoc] = useState<Document>();
   const [settings, setSettings] = useState(defaultSettings);
+  const [showImport, setShowImport] = useState(false);
+  const [zoteroImports, setZoteroImports] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [opening, setOpening] = useState(true);
@@ -37,7 +45,14 @@ function App() {
   const [exportToken, setExportToken] = useState<string>();
   const [exportState, setExportState] = useState<Operation<string>>();
   const [exported, setExported] = useState('');
+  const [changingVoice, setChangingVoice] = useState(false);
+  const [previewing, setPreviewing] = useState<PreviewRequest['key']>();
+  const [location, setLocation] = useState<Span[]>();
+  const [jump, setJump] = useState(0);
   const audio = useRef<HTMLAudioElement>(null);
+  const preparedAudio = useRef<HTMLAudioElement>();
+  const previewAudio = useRef<HTMLAudioElement>();
+  const previewRequest = useRef<PreviewRequest>();
   const token = useRef<string>();
   const latest = useRef<Session>();
   const startRequest = useRef<Promise<Snapshot>>();
@@ -49,12 +64,16 @@ function App() {
   const handlers = useRef({
     import: (_paths: string[]) => {},
     close: async () => {},
+    saveAndStop: async () => {},
   });
 
   const current = doc?.chunks[index];
   const state = session?.states[index];
   const audioPath = state?.status === 'READY' ? state.path : null;
   const audioUrl = audioPath ? convertFileSrc(audioPath) : undefined;
+  const nextState = session?.states[index + 1];
+  const nextAudioUrl = nextState?.status === 'READY' && nextState.path ? convertFileSrc(nextState.path) : undefined;
+  const t = translator(settings.ui_language);
   const report = (reason: unknown) => setError(message(reason));
 
   function setPlaying(value: boolean) {
@@ -78,6 +97,7 @@ function App() {
   }
 
   async function stopAudio() {
+    stopPreview();
     setPlaying(false);
     const previous = token.current;
     token.current = undefined;
@@ -101,32 +121,51 @@ function App() {
     setSession(latest.current);
   }
 
-  async function openDocument(args: { doc: string } | { source: string }) {
+  async function openDocument(args: { doc: string } | { source: string } | ImportRequest) {
     if (openingRef.current) return;
     openingRef.current = true;
     setOpening(true);
     setError('');
+    const action = 'value' in args ? 'import_link' : 'key' in args ? 'import_zotero' : 'prepare';
+    const fromDialog = action !== 'prepare';
     try {
-      await saveProgress();
-      await stopAudio();
-      const operation = await call<string>('prepare', args);
-      const opened = await waitForOperation<Document>(operation);
+      if (!fromDialog) await handlers.current.saveAndStop();
+      const operation = await call<string>(action, args);
+      const opened = await waitForOperation<Document | { source_url: string }>(operation);
       if (!opened) return;
-      setDoc(opened);
-      setIndex(Math.min(opened.progress.position, Math.max(0, opened.chunks.length - 1)));
-      resume.current = opened.progress.seconds;
-      setElapsed(resume.current);
-      setOriginal(false);
+      if ('source_url' in opened) return opened.source_url;
+      const alreadyOpen = fromDialog && doc?.id === opened.id && doc.profile === opened.profile;
+      if (!alreadyOpen) {
+        if (fromDialog) await handlers.current.saveAndStop();
+        setDoc(opened);
+        setIndex(Math.min(opened.progress.position, Math.max(0, opened.chunks.length - 1)));
+        resume.current = opened.progress.seconds;
+        setElapsed(resume.current);
+        setOriginal(false);
+        setLocation(undefined);
+      }
       setDocuments(await call<LibraryItem[]>('documents'));
-    } catch (reason) { report(reason); }
+      if (fromDialog) setShowImport(false);
+    } catch (reason) {
+      if (fromDialog) throw reason;
+      report(reason);
+    }
     finally { openingRef.current = false; setOpening(false); }
   }
 
   handlers.current.import = paths => {
     setDragging(false);
     const path = paths.find(candidate => candidate.toLowerCase().endsWith('.pdf'));
-    if (path) void openDocument({ source: path });
-    else setError('Drop an English PDF to add it to the library.');
+    if (path) {
+      if (openingRef.current) return;
+      setShowImport(false);
+      void openDocument({ source: path });
+    }
+    else setError(t('Drop a PDF to add it to the library.'));
+  };
+  handlers.current.saveAndStop = async () => {
+    await saveProgress();
+    await stopAudio();
   };
   handlers.current.close = async () => {
     try { await saveProgress(); }
@@ -136,6 +175,14 @@ function App() {
   useEffect(() => {
     let alive = true;
     const desktop = getCurrentWindow();
+    const receiveZoteroImports = async () => {
+      try {
+        const paths = await invoke<string[]>('take_zotero_imports');
+        if (alive && paths.length) setZoteroImports(previous => [...new Set([...previous, ...paths])]);
+      } catch (reason) { if (alive) report(reason); }
+    };
+    const zotero = listen('zotero-import', () => void receiveZoteroImports());
+    void zotero.then(receiveZoteroImports).catch(report);
     void call<{ documents: LibraryItem[]; settings: Settings; model_ready: boolean }>('bootstrap').then(data => {
       if (!alive) return;
       setDocuments(data.documents);
@@ -158,14 +205,23 @@ function App() {
     void close.catch(report);
     return () => {
       alive = false;
+      void zotero.then(unlisten => unlisten()).catch(() => {});
       void drag.then(unlisten => unlisten()).catch(() => {});
       void close.then(unlisten => unlisten()).catch(() => {});
     };
   }, []);
 
   useEffect(() => {
+    if (opening || showImport || showSettings || !zoteroImports.length) return;
+    const [source, ...remaining] = zoteroImports;
+    setZoteroImports(remaining);
+    void openDocument({ source });
+  }, [opening, showImport, showSettings, zoteroImports]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
-  }, [settings.theme]);
+    document.documentElement.lang = settings.ui_language === 'zh' ? 'zh-CN' : 'en';
+  }, [settings.theme, settings.ui_language]);
 
   const sessionToken = session?.token;
   const active = Boolean(session?.active);
@@ -191,59 +247,83 @@ function App() {
     return () => { disposed = true; clearTimeout(timeout); };
   }, [sessionToken, active]);
 
-  useEffect(() => {
-    const element = audio.current;
-    if (!element || !audioUrl) return;
+  function preparePlayer(element: HTMLAudioElement) {
+    if (element !== audio.current || element.readyState < 1) return;
     element.playbackRate = settings.playback_rate;
-    if (element.readyState >= 1) {
-      if (play) void element.play().catch(reason => {
-        if (element === audio.current && reason.name !== 'AbortError') {
+    if (preparedAudio.current !== element) {
+      preparedAudio.current = element;
+      setDuration(Number.isFinite(element.duration) ? element.duration : 0);
+      const seekTo = Math.min(resume.current, Math.max(0, element.duration - .1));
+      if (Number.isFinite(seekTo) && seekTo !== element.currentTime) element.currentTime = seekTo;
+    }
+    if (wanted.current && element.paused) {
+      void element.play().catch(reason => {
+        if (element === audio.current && wanted.current && reason.name !== 'AbortError') {
           setPlaying(false);
           report(reason);
         }
       });
-      else element.pause();
-    }
+    } else if (!wanted.current && !element.paused) element.pause();
+  }
+
+  useEffect(() => {
+    if (audio.current && audioUrl) preparePlayer(audio.current);
   }, [audioUrl, play, settings.playback_rate, index]);
 
   async function choose() {
     try {
       const path = await open({ multiple: false, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (typeof path === 'string') await openDocument({ source: path });
+      if (typeof path === 'string') {
+        setShowImport(false);
+        await openDocument({ source: path });
+      }
     } catch (reason) { report(reason); }
   }
 
   async function playAudio() {
-    if (!doc || !current || starting) return;
-    if (state?.status === 'FAILED' && token.current) {
-      setPlaying(true);
-      try { await updateFocus('retry', index); }
-      catch (reason) { setPlaying(false); report(reason); }
-      return;
-    }
-    if (wanted.current) {
+    if (!doc || !current || startRequest.current || changingVoice) return;
+    if (wanted.current && state?.status !== 'FAILED') {
       setPlaying(false);
       void saveProgress().catch(report);
       return;
     }
+    await startPlayback(index);
+  }
+
+  async function startPlayback(position: number) {
+    if (!doc?.chunks[position] || startRequest.current || openingRef.current || changingVoice) return;
+    stopPreview();
     setError('');
     setPlaying(true);
     const existing = token.current;
+    if (existing && latest.current?.active) {
+      try {
+        const action = latest.current.states[position]?.status === 'FAILED' ? 'retry' : 'focus';
+        await updateFocus(action, position);
+      } catch (reason) {
+        if (token.current === existing) { setPlaying(false); report(reason); }
+      }
+      return;
+    }
+    const next = crypto.randomUUID();
+    token.current = next;
+    setStarting(true);
+    const request = call<Snapshot>('start', {
+      id: doc.id, profile: doc.profile, token: next, index: position,
+      provider: settings.provider, voice: settings.voice, speed: settings.speed,
+    });
+    startRequest.current = request;
     try {
-      if (existing && session?.active) return;
-      const next = crypto.randomUUID();
-      token.current = next;
-      setStarting(true);
-      startRequest.current = call<Snapshot>('start', {
-        id: doc.id, profile: doc.profile, token: next, index,
-        provider: settings.provider, voice: settings.voice, speed: settings.speed,
-      });
-      acceptSnapshot(next, await startRequest.current);
+      acceptSnapshot(next, await request);
     } catch (reason) {
-      setPlaying(false);
-      token.current = undefined;
-      report(reason);
-    } finally { startRequest.current = undefined; setStarting(false); }
+      if (token.current === next) {
+        setPlaying(false);
+        token.current = undefined;
+        report(reason);
+      }
+    } finally {
+      if (startRequest.current === request) { startRequest.current = undefined; setStarting(false); }
+    }
   }
 
   async function updateFocus(action: 'focus' | 'retry', position: number) {
@@ -264,6 +344,26 @@ function App() {
     setDuration(0);
     void saveProgress(position, 0).catch(report);
     void updateFocus('focus', position).catch(report);
+  }
+
+  function jumpTo(position: number) {
+    if (!doc?.chunks[position] || openingRef.current || startRequest.current || changingVoice) return;
+    setJump(previous => previous + 1);
+    if (position === index) {
+      resume.current = 0;
+      setElapsed(0);
+      if (audio.current && Number.isFinite(audio.current.duration)) seek(0);
+      else void saveProgress(position, 0).catch(report);
+    }
+    else {
+      audio.current?.pause();
+      resume.current = 0;
+      setIndex(position);
+      setElapsed(0);
+      setDuration(0);
+      void saveProgress(position, 0).catch(report);
+    }
+    void startPlayback(position);
   }
 
   function seek(seconds: number) {
@@ -287,6 +387,66 @@ function App() {
     if (doc && parseChanged) await openDocument({ doc: doc.id });
   }
 
+  async function selectVoice(voice: string) {
+    setChangingVoice(true);
+    try { await applySettings({ ...settings, voice }); }
+    catch (reason) { report(reason); }
+    finally { setChangingVoice(false); }
+  }
+
+  function stopPreview() {
+    const request = previewRequest.current;
+    previewRequest.current = undefined;
+    if (request?.id) void call('cancel_operation', { token: request.id }).catch(report);
+    previewAudio.current?.pause();
+    previewAudio.current = undefined;
+    setPreviewing(undefined);
+  }
+
+  async function playPreview(caption?: Caption) {
+    const key = caption?.index ?? 'voice';
+    function finish(request: PreviewRequest) {
+      if (previewRequest.current !== request) return;
+      stopPreview();
+      if (request.resumeBody) setPlaying(true);
+    }
+    const existing = previewRequest.current;
+    if (existing) {
+      if (!caption || existing.key === key) finish(existing);
+      return;
+    }
+    if (caption && !doc) return;
+    const request: PreviewRequest = { key, resumeBody: Boolean(caption && wanted.current) };
+    previewRequest.current = request;
+    setPreviewing(key);
+    setPlaying(false);
+    try {
+      request.id = await call<string>(caption ? 'caption_preview' : 'voice_preview', {
+        provider: settings.provider, voice: settings.voice, speed: settings.speed,
+        ...(caption && { doc: doc?.id, profile: doc?.profile, index: caption.index }),
+      });
+      if (previewRequest.current !== request) {
+        await call('cancel_operation', { token: request.id });
+        return;
+      }
+      const path = await waitForOperation<string>(request.id);
+      if (!path || previewRequest.current !== request) return;
+      request.id = undefined;
+      const media = new Audio(convertFileSrc(path));
+      if (caption) media.playbackRate = settings.playback_rate;
+      previewAudio.current = media;
+      media.addEventListener('ended', () => finish(request), { once: true });
+      await media.play();
+    } catch (reason) {
+      if (previewRequest.current === request) {
+        finish(request);
+        report(reason);
+      }
+    } finally {
+      if (!previewAudio.current) finish(request);
+    }
+  }
+
   async function playbackRate(rate: number) {
     setSettings(previous => ({ ...previous, playback_rate: rate }));
     try { await call('settings', { playback_rate: rate }); }
@@ -304,7 +464,7 @@ function App() {
   }
 
   async function removeDocument() {
-    if (!doc || !window.confirm('Remove this PDF from the ListenPDF library?')) return;
+    if (!doc || !window.confirm(t('Remove this PDF from the ListenPDF library?'))) return;
     try {
       await stopAudio();
       const items = await call<LibraryItem[]>('delete', { id: doc.id });
@@ -336,97 +496,135 @@ function App() {
   }
 
   const ready = session?.states.filter(item => item.status === 'READY').length ?? 0;
-  const voice = voices[settings.provider].find(item => item[0] === settings.voice)?.[1].split(' · ')[0];
+  const voice = voices[settings.provider].find(item => item[0] === settings.voice)?.[1].split(' · ')[0] ?? settings.voice;
   const failed = state?.status === 'FAILED';
   const name = doc?.name.replace(/\.pdf$/i, '');
+  const activeSection = doc?.sections.reduce((selected, section) => section.index <= index ? section.index : selected, -1);
+  const captions = doc?.caption_references[index]?.map(target => doc.captions[target]) ?? [];
+  const locate = (spans: Span[]) => setLocation([...spans]);
   return <main className="shell">
     <aside className="sidebar">
       <div className="brand"><img src="/listenpdf.png" alt="" /><strong>ListenPDF</strong></div>
-      <button className="primary import" disabled={opening} onClick={() => void choose()}><span aria-hidden="true">＋</span> Import PDF</button>
+      <button className="primary import" disabled={opening} onClick={() => setShowImport(true)}><span aria-hidden="true">＋</span> {t('Import PDF')}</button>
       <div className="library">
-        <h2>Library</h2>
-        {documents.length === 0 && <p className="quiet">No documents yet</p>}
+        <h2>{t('Library')}</h2>
+        {documents.length === 0 && <p className="quiet">{t('No documents yet')}</p>}
         {documents.map(item => <button key={item.id} className={'library-item' + (doc?.id === item.id ? ' selected' : '')}
           title={item.name} disabled={opening} onClick={() => void openDocument({ doc: item.id })}>
-          <span>{item.name}</span>{item.last_segment > 0 && <small>Last played · Segment {item.last_segment}</small>}
+          <span>{item.name}</span>{item.last_segment > 0 && <small>{t('Last played · Segment {segment}', { segment: item.last_segment })}</small>}
         </button>)}
       </div>
-      <button className="settings-button" onClick={() => setShowSettings(true)} disabled={opening}>⚙ <span>Settings</span></button>
+      <button className="settings-button" onClick={() => setShowSettings(true)} disabled={opening || changingVoice}>⚙ <span>{t('Settings')}</span></button>
     </aside>
     <section className="workspace">
       {doc && <header className="document-header">
-        <div><h1>{name}</h1><p>{doc.pages} {doc.pages === 1 ? 'page' : 'pages'} · {doc.chunks.length} {doc.chunks.length === 1 ? 'segment' : 'segments'} · {voice} · {(settings.speed / 100).toFixed(2)}× synthesis</p></div>
+        <div><h1>{name}</h1><p>{t('{pages} · {segments} · {voice} · {speed}× synthesis', {
+          pages: doc.pages === 1 ? t('1 page') : t('{count} pages', { count: doc.pages }),
+          segments: doc.chunks.length === 1 ? t('1 segment') : t('{count} segments', { count: doc.chunks.length }),
+          voice, speed: (settings.speed / 100).toFixed(2),
+        })}</p></div>
         <div className="button-row">
-          <button disabled={opening || exporting || !doc.chunks.length} onClick={() => void exportAudio()}>Export MP3</button>
-          <button disabled={opening || exporting} onClick={() => void removeDocument()}>Remove</button>
+          <button disabled={opening || exporting || !doc.chunks.length} onClick={() => void exportAudio()}>{t('Export MP3')}</button>
+          <button disabled={opening || exporting} onClick={() => void removeDocument()}>{t('Remove')}</button>
         </div>
       </header>}
       {(error || opening || exporting || exported) && <div className="notices" aria-live="polite">
-        {error && <div className="error heading-row" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}>×</button></div>}
-        {opening && <p>Preparing PDF…</p>}
+        {error && <div className="error heading-row" role="alert"><span>{error}</span><button aria-label={t('Dismiss error')} onClick={() => setError('')}>×</button></div>}
+        {opening && !showImport && <p>{t('Preparing PDF…')}</p>}
         {exporting && <div className="heading-row"><span>{exportState?.total
-          ? 'Exporting audio · ' + (exportState.done ?? 0) + ' / ' + exportState.total : 'Preparing export…'}</span>
-          {exportToken && <button onClick={() => void call('cancel_operation', { token: exportToken }).catch(report)}>Cancel export</button>}</div>}
-        {exported && <div className="heading-row"><span>MP3 saved to {exported}</span><button aria-label="Dismiss export message" onClick={() => setExported('')}>×</button></div>}
+          ? t('Exporting audio · {done} / {total}', { done: exportState.done ?? 0, total: exportState.total })
+          : t('Preparing export…')}</span>
+          {exportToken && <button onClick={() => void call('cancel_operation', { token: exportToken }).catch(report)}>{t('Cancel export')}</button>}</div>}
+        {exported && <div className="heading-row"><span>{t('MP3 saved to {path}', { path: exported })}</span><button aria-label={t('Dismiss export message')} onClick={() => setExported('')}>×</button></div>}
       </div>}
       {doc ? <>
         <div className="reading-grid">
-          <PdfViewer key={doc.id} document={doc} spans={current?.source_spans ?? NO_SPANS} />
+          <PdfViewer key={doc.id + ':' + doc.profile} document={doc} spans={current?.source_spans ?? NO_SPANS} location={location}
+            jump={jump} language={settings.ui_language} canPlay={!opening && !starting && !changingVoice} onPlay={jumpTo} />
           <section className="transcript card">
-            <div className="heading-row"><h2>Reading text</h2>
-              {current && <button onClick={() => setOriginal(!original)}>{original ? 'Spoken text' : 'Source text'}</button>}
+            <div className="heading-row"><h2>{t('Reading text')}</h2>
+              {current && <button onClick={() => setOriginal(!original)}>{t(original ? 'Spoken text' : 'Source text')}</button>}
             </div>
+            {doc.sections.length > 0 && <details className="sections">
+              <summary>{t('Sections')}</summary>
+              <nav aria-label={t('Document sections')}>
+                {doc.sections.map(section => <button key={section.index} title={t('Page {page}', { page: section.page })}
+                  style={{ paddingInlineStart: Math.min(section.level, 4) * 10 }}
+                  aria-current={activeSection === section.index ? 'location' : undefined}
+                  disabled={opening || starting || changingVoice} onClick={() => jumpTo(section.index)}>
+                  {section.title}
+                </button>)}
+              </nav>
+            </details>}
             {current ? <>
-              <p className="quiet">Page {[...new Set(current.source_spans.map(span => span.page))].join(', ')} · Segment {index + 1} of {doc.chunks.length}</p>
-              <article>{original ? current.original_text : current.speech_text}</article>
-            </> : <p>This PDF has no readable segments. Try Original mode or MinerU in Settings.</p>}
-            {doc.warnings.length > 0 && <details><summary>Parsing notes ({doc.warnings.length})</summary>
+              <p className="quiet">{t('Page {page} · Segment {segment} of {total}', {
+                page: [...new Set(current.source_spans.map(span => span.page))].join(', '),
+                segment: index + 1, total: doc.chunks.length,
+              })}</p>
+              <TermLookup key={doc.id + ':' + doc.profile} pdf={doc} index={index}
+                text={original ? current.original_text : current.speech_text} language={settings.ui_language} onLocate={locate} />
+              {captions.length > 0 && <details className="reading-aid">
+                <summary>{t('Referenced figures and tables')}</summary>
+                {captions.map(caption => <div className="reading-excerpt" key={caption.index}>
+                  <p>{caption.text}</p>
+                  <div className="button-row">
+                    <button type="button" onClick={() => locate(caption.source_spans)}>
+                      {t('Locate {label} · Page {page}', { label: caption.label, page: caption.page })}
+                    </button>
+                    <button type="button" disabled={opening || starting || changingVoice
+                      || (previewing !== undefined && previewing !== caption.index)} onClick={() => void playPreview(caption)}>
+                      {t(previewing === caption.index ? 'Stop caption' : 'Listen to caption')}
+                    </button>
+                  </div>
+                </div>)}
+              </details>}
+            </> : <p>{t('This PDF has no readable segments. Try Original mode or MinerU in Settings.')}</p>}
+            {doc.warnings.length > 0 && <details><summary>{t('Parsing notes ({count})', { count: doc.warnings.length })}</summary>
               <ul>{doc.warnings.map(note => <li key={note}>{note}</li>)}</ul></details>}
           </section>
         </div>
         {current && <div className="player">
           <div className="player-status" aria-live="polite">
             {failed ? <span className="error-text">{state.error}</span> : <span>{
-              play && !audioUrl ? 'Generating segment ' + (index + 1) + '…' : 'Segment ' + (index + 1) + ' / ' + doc.chunks.length
+              play && !audioUrl ? t('Generating segment {segment}…', { segment: index + 1 })
+                : t('Segment {segment} / {total}', { segment: index + 1, total: doc.chunks.length })
             }</span>}
-            <span>{session ? ready + ' / ' + doc.chunks.length + ' audio ready' : doc.parser === 'mineru' ? 'MinerU' : 'PyMuPDF'}</span>
+            <span>{session ? t('{ready} / {total} audio ready', { ready, total: doc.chunks.length }) : doc.parser === 'mineru' ? 'MinerU' : 'PyMuPDF'}</span>
           </div>
           <div className="heading-row player-controls">
             <div className="button-row">
-              <button disabled={opening || index === 0 || starting} onClick={() => advance(index - 1)}>Previous</button>
-              <button aria-label="Back 15 seconds" disabled={!audioPath} onClick={() => seek((audio.current?.currentTime ?? 0) - 15)}>−15s</button>
-              <button className="primary play" disabled={opening || starting} onClick={() => void playAudio()}>{failed ? 'Retry' : play ? 'Pause' : 'Play'}</button>
-              <button aria-label="Forward 15 seconds" disabled={!audioPath} onClick={() => seek((audio.current?.currentTime ?? 0) + 15)}>+15s</button>
-              <button disabled={opening || index + 1 === doc.chunks.length || starting} onClick={() => advance(index + 1)}>Next</button>
+              <button disabled={opening || index === 0 || starting} onClick={() => advance(index - 1)}>{t('Previous')}</button>
+              <button aria-label={t('Back 15 seconds')} disabled={!audioPath} onClick={() => seek((audio.current?.currentTime ?? 0) - 15)}>−15s</button>
+              <button className="primary play" disabled={opening || starting || changingVoice} onClick={() => void playAudio()}>{t(failed ? 'Retry' : play ? 'Pause' : 'Play')}</button>
+              <button aria-label={t('Forward 15 seconds')} disabled={!audioPath} onClick={() => seek((audio.current?.currentTime ?? 0) + 15)}>+15s</button>
+              <button disabled={opening || index + 1 === doc.chunks.length || starting} onClick={() => advance(index + 1)}>{t('Next')}</button>
             </div>
             <div className="button-row">
-              <select value={settings.playback_rate} aria-label="Playback rate" onChange={e => void playbackRate(+e.target.value)}>
-                {[.5, .75, 1, 1.25, 1.5, 1.75, 2].map(rate => <option value={rate} key={rate}>{rate}× playback</option>)}
+              <VoiceSelect aria-label={t('Voice')} provider={settings.provider} language={settings.ui_language} value={settings.voice}
+                disabled={opening || starting || changingVoice} onChange={e => void selectVoice(e.target.value)} />
+              <button disabled={opening || starting || changingVoice} onClick={() => void playPreview()}>
+                {t(previewing !== undefined ? 'Stop preview' : 'Preview voice')}
+              </button>
+              <select value={settings.playback_rate} aria-label={t('Playback rate')} onChange={e => void playbackRate(+e.target.value)}>
+                {[.5, .75, 1, 1.25, 1.5, 1.75, 2].map(rate => <option value={rate} key={rate}>{t('{rate}× playback', { rate })}</option>)}
               </select>
               {(active || starting) && <button disabled={starting} onClick={() => {
                 const time = audio.current?.currentTime ?? resume.current;
                 resume.current = time;
                 void saveProgress(index, time).then(stopAudio).catch(report);
-              }}>Stop</button>}
+              }}>{t('Stop')}</button>}
             </div>
           </div>
           <label className="timeline"><span>{clock(elapsed)}</span>
-            <input type="range" aria-label="Segment playback position" min="0" max={duration || 1} step=".1"
+            <input type="range" aria-label={t('Segment playback position')} min="0" max={duration || 1} step=".1"
               disabled={!duration} value={Math.min(elapsed, duration)} onChange={e => seek(+e.target.value)} />
             <span>{clock(duration)}</span>
           </label>
-          {audioUrl && <audio ref={audio} key={audioUrl + index} src={audioUrl} preload="auto"
-            onLoadedMetadata={e => {
-              const media = e.currentTarget;
-              setDuration(Number.isFinite(media.duration) ? media.duration : 0);
-              const offset = Math.min(resume.current, Math.max(0, media.duration - .1));
-              media.currentTime = Number.isFinite(offset) ? offset : 0;
-              media.playbackRate = settings.playback_rate;
-              if (wanted.current) void media.play().catch(reason => {
-                if (media === audio.current && reason.name !== 'AbortError') { setPlaying(false); report(reason); }
-              });
-            }}
+          {[audioUrl, nextAudioUrl].map((url, offset) => url && <audio ref={offset === 0 ? audio : undefined}
+            key={url + (index + offset)} src={url} preload="auto" data-segment={index + offset}
+            onLoadedMetadata={e => preparePlayer(e.currentTarget)}
             onTimeUpdate={e => {
+              if (e.currentTarget !== audio.current) return;
               const seconds = e.currentTarget.currentTime;
               setElapsed(seconds);
               resume.current = seconds;
@@ -435,8 +633,14 @@ function App() {
                 void saveProgress(index, seconds).catch(report);
               }
             }}
-            onError={() => { setPlaying(false); setError('The cached segment could not play. Clear the audio cache and try again.'); }}
-            onEnded={() => {
+            onError={e => {
+              if (e.currentTarget === audio.current) {
+                setPlaying(false);
+                setError(t('The cached segment could not play. Clear the audio cache and try again.'));
+              }
+            }}
+            onEnded={e => {
+              if (e.currentTarget !== audio.current) return;
               if (index + 1 < doc.chunks.length) advance(index + 1);
               else {
                 setPlaying(false);
@@ -444,17 +648,19 @@ function App() {
                 if (audio.current) audio.current.currentTime = 0;
                 void saveProgress(index, 0).catch(report);
               }
-            }} />}
+            }} />)}
         </div>}
       </> : <div className="empty">
         <img src="/listenpdf.png" alt="" />
-        <h1>Listen to an English PDF</h1>
-        <p>Import a paper or book to read along with the audio.</p>
-        <button className="primary" disabled={opening} onClick={() => void choose()}>Choose a PDF</button>
-        <p className="quiet">You can also drag a PDF into this window.</p>
+        <h1>{t('Listen to a PDF')}</h1>
+        <p>{t('Import a paper or book to read along with the audio.')}</p>
+        <button className="primary" disabled={opening} onClick={() => setShowImport(true)}>{t('Import PDF')}</button>
+        <p className="quiet">{t('You can also drag a PDF into this window.')}</p>
       </div>}
     </section>
-    {dragging && <div className="drop-indicator">Drop to import PDF</div>}
+    {dragging && <div className="drop-indicator">{t('Drop to import PDF')}</div>}
+    {showImport && <ImportDialog language={settings.ui_language} busy={opening} chooseFile={choose}
+      importPdf={openDocument} close={() => setShowImport(false)} />}
     {showSettings && <SettingsPanel settings={settings} modelReady={modelReady} apply={applySettings}
       clearCache={clearCache} setModelReady={setModelReady} close={() => setShowSettings(false)} />}
   </main>;

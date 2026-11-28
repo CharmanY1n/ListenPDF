@@ -1,49 +1,44 @@
-# ListenPDF 0.2
+# ListenPDF
 
-ListenPDF 是一个 Windows x64 英文 PDF 听读工具。默认 Edge Guy 以 0.85× 合成，播放器从 1× 开始。导入的 PDF、音频缓存、设置和进度保存在本机。
+ListenPDF 是一款 Windows 桌面 PDF 听读工具。打开中英文论文或长文，从想听的章节或段落开始，边听边对照原文。
 
-## 使用方法
+## 快速开始
 
-1. 运行 Windows 安装包并启动 ListenPDF。
-2. 选择 **Import PDF**，或将英文 PDF 拖进窗口。
-3. 点击 **Play**。首段生成后开始播放，后续音频按阅读顺序预生成。
-4. 在 **Settings** 选择女声、Original／Academic 模式、解析器或深色主题。**Kokoro · Local** 下载模型后使用 CPU 离线合成。已经缓存的 Edge 音频也可离线播放。
-5. 点击 **Export MP3** 保存整篇朗读。若音频尚未齐备，导出会先生成缺失段落。
+需要 Windows x64、Python 3.13、Node.js 22、Rust stable、Visual Studio C++ Build Tools 和 WebView2。从项目根目录运行以下命令。
 
-Edge 合成会将朗读文本提交给在线服务。导入的 PDF 和解析坐标保留在本机。Edge 是非正式服务，访问异常时可重试或使用 Kokoro。解析提示显示疑似扫描、乱码和复杂布局。默认解析器适用于有文字层的英文 PDF。
-
-## 可选扫描识别
-
-在独立的 Python 环境中安装 `mineru[pipeline]==2.7.6` 和所需模型。将该环境中 `Scripts\mineru.exe` 的绝对路径填入 **Settings → MinerU executable**，然后选择 **MinerU 2.x** 或 **PyMuPDF with MinerU fallback**。识别使用本地英文 OCR 和 CPU，首次运行可能下载 MinerU 的模型。
-
-如果 Hugging Face 无法连接，可以在启动 ListenPDF 的 PowerShell 环境中设置 `$env:MINERU_MODEL_SOURCE = "modelscope"`。本机用此源下载模型后完成了扫描样本识别。
-
-## 本机开发
-
-使用 Windows x64、官方 CPython 3.12 或 3.13、Node.js 22、Rust stable、Visual Studio C++ Build Tools 和 WebView2。以下命令从项目根目录运行。
-
-```powershell
+~~~powershell
 py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements-build.txt
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 npm ci
 npm run tauri dev
-```
+~~~
 
-## 测试和打包
+把有文字层的 PDF 拖入窗口，点击 **Play**。也可以点 PDF 正文或 **Sections** 里的章节直接开始听。播放器旁可以换声音和试听。在 **Settings → Language / 界面语言** 可切换中英文界面。
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-npm run build
-.\scripts\build-windows.ps1
-```
+## 功能
 
-NSIS 安装包写入 `src-tauri\target\release\bundle\nsis`。若指定 Rust 目标或自定义 Cargo 输出目录，请查看该目标的 `release\bundle\nsis`。安装包内含冻结的 CPython、PyMuPDF、FFmpeg 和本地合成运行时。缺少 WebView2 时，安装程序从微软下载。Kokoro 权重按需下载。
+- **听读。** 支持中英文 PDF、章节与段落点播、原文高亮、续播及 MP3 导出。首段生成后即可播放，后续音频按段预生成。
+- **声音。** Edge 提供英文与普通话男女声，合成时会把朗读文本发送给在线服务。Kokoro 下载英文模型后可在本机离线合成。导入的 PDF、音频缓存、设置和进度保存在本机。
+- **导入。** 支持本地 PDF、公开 PDF 链接或 DOI。DOI 通过 OpenAlex 找开放版本，也可用 arXiv 按标题、作者或 ID 搜索。在「导入 PDF → Zotero」可从本机文库选取附件。Windows Zotero 7.0.x 的右键入口见 [插件说明](integrations/zotero/README.md)。
+- **对照原文。** 从当前段的图表引用跳到图注或表注，也可单独收听。选中术语或手动输入，可在这份 PDF 中查找明确的定义和缩写全称。
 
-真实 Edge 和导出烟雾测试会创建自制英文 PDF，并提交三个测试段落给 Edge。可提供已经下载的 Kokoro 模型目录及冻结引擎进行复验。
+功能和桌面验收状态见 [任务记录](TASKS.md)。Windows 打包、可选 OCR 和真实音频测试见 [Windows 开发说明](docs/windows.md)。
 
-```powershell
-.\.venv\Scripts\python.exe tests/smoke.py
-.\.venv\Scripts\python.exe tests/smoke.py --engine src-tauri/binaries/listenpdf-engine/listenpdf-engine.exe --model <模型目录>
-```
+## 项目结构
 
-功能范围与验收要求见 [SPEC.md](SPEC.md)，技术设计见 [DESIGN.md](DESIGN.md)，实测状态见 [TASKS.md](TASKS.md)。本构建面向个人使用。对外分发前请核对 PyMuPDF、FFmpeg 和 eSpeak NG 等打包依赖的许可证。
+| 目录 | 内容 |
+| --- | --- |
+| [src/](src/) | React 与 TypeScript 界面、PDF.js 阅读视图和播放器 |
+| [src-tauri/](src-tauri/) | Tauri 窗口、文件对话框、Zotero 交接和 Python 进程管理 |
+| [backend/](backend/) | Python PDF 解析、导入、文档库、语音合成与调度 |
+| [integrations/zotero/](integrations/zotero/) | Zotero 右键插件源码 |
+| [tests/](tests/) | 解析、播放调度、导入和听读辅助的回归测试 |
+| [scripts/](scripts/) | Windows 打包与 Kokoro 性能测量 |
+
+界面通过 Tauri 将请求交给 Python 后端，后端返回原文坐标、音频状态等数据。需求和技术细节见 [产品规格](SPEC.md) 与 [技术设计](DESIGN.md)。
+
+## 参与贡献
+
+这是我第一次尝试从头做一个同时包含前端和后端的完整项目。非常欢迎大家 Fork、提 Issue 或发 Pull Request。修一个小 bug、改进文档、分享能复现解析问题的公开论文，或者试试不同的语音和 PDF 布局，都很有帮助。 [贡献指南](CONTRIBUTING.md)
+
+项目许可证待确定。

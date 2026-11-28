@@ -7,14 +7,18 @@ import sqlite3
 import tempfile
 import time
 from uuid import uuid4
+import webbrowser
 
 from backend.audio import AudioCache, Scheduler, SpeechConfig
+from backend.link_import import fetch_pdf, public_url
+from backend.paper_sources import search_arxiv, search_zotero, zotero_pdf_path
 from backend.pdf_reader import parse_pdf
 from backend.providers import EdgeProvider, KokoroProvider, merge_mp3
+from backend.reading_aids import caption_references, explain_term, find_caption
 
 DEFAULTS = {
     "provider": "edge", "voice": "en-US-GuyNeural", "speed": 85, "playback_rate": 1,
-    "mode": "academic", "parser": "pymupdf", "mineru": "", "theme": "system",
+    "mode": "academic", "parser": "pymupdf", "mineru": "", "theme": "system", "ui_language": "en",
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -87,6 +91,7 @@ class Library:
         self.scheduler = Scheduler(self.cache, record=self.record_job)
         self.operations = {}
         self.operation_tasks = {}
+        self.next_arxiv_request = 0.0
         self.active = None
 
     def record_audio(self, path, config):
@@ -130,17 +135,17 @@ class Library:
             "progress": dict(progress) if progress else {"position": 0, "seconds": 0},
         }
 
-    async def prepare(self, progress, doc=None, source=None):
+    async def prepare(self, progress, doc=None, source=None, display_name=None):
         mode, parser, mineru = (self.settings[k] for k in ("mode", "parser", "mineru"))
         parser_path = hashlib.sha256(mineru.encode()).hexdigest()[:12] if mineru and parser != "pymupdf" else ""
-        profile = f"2/{mode}/{parser}/{parser_path}"
+        profile = f"3/{mode}/{parser}/{parser_path}"
         created = False
         if source:
             source = Path(source)
             if source.suffix.lower() != ".pdf":
                 raise ValueError("Choose a PDF file.")
             doc, path, created = await asyncio.to_thread(store_pdf, source, self.documents)
-            name = source.name
+            name = display_name or source.name
         else:
             row = self.database.execute("SELECT name FROM documents WHERE id = ?", (doc,)).fetchone()
             if row is None:
@@ -172,6 +177,8 @@ class Library:
                     self.database.executemany("INSERT INTO chunks VALUES (?,?,?,?)", (
                         (doc, profile, index, json.dumps(chunk)) for index, chunk in enumerate(chunks)
                     ))
+                    if not existing and chunks:
+                        self.restore_previous_progress(doc, profile, parsed["parser"], chunks)
                     self.database.execute("COMMIT")
                 except Exception:
                     self.database.execute("ROLLBACK")
@@ -181,7 +188,53 @@ class Library:
             if created and not self.database.execute("SELECT 1 FROM documents WHERE id = ?", (doc,)).fetchone():
                 path.unlink(missing_ok=True)
             raise
-        return self.get_document(doc, profile)
+        document = self.get_document(doc, profile)
+        captions, references = caption_references(document["chunks"])
+        return document | {"captions": captions, "caption_references": references}
+
+    async def import_link(self, progress, value):
+        with tempfile.TemporaryDirectory(dir=self.root, prefix="import-") as directory:
+            source = Path(directory) / "download.pdf"
+            result = await fetch_pdf(value, source)
+            if "name" not in result:
+                return result
+            return await self.prepare(progress, source=source, display_name=result["name"])
+
+    async def import_zotero(self, progress, key):
+        return await self.prepare(progress, source=await zotero_pdf_path(key))
+
+    async def find_papers(self, progress, source, value):
+        if source == "arxiv":
+            await asyncio.sleep(max(0, self.next_arxiv_request - time.monotonic()))
+            self.next_arxiv_request = time.monotonic() + 3
+            return await search_arxiv(value)
+        return await search_zotero(value)
+
+    def restore_previous_progress(self, doc, profile, parser, chunks):
+        previous_profile = "2/" + profile.split("/", 1)[1]
+        row = self.database.execute("""
+            SELECT p.seconds, c.content, e.metadata FROM playback p
+            JOIN chunks c ON (c.doc, c.profile, c.position) = (p.doc, p.profile, p.position)
+            JOIN editions e ON (e.doc, e.profile) = (p.doc, p.profile)
+            WHERE p.doc = ? AND p.profile = ?
+        """, (doc, previous_profile)).fetchone()
+        if row is None or json.loads(row["metadata"])["parser"] != parser:
+            return
+        previous = json.loads(row["content"])
+        if not previous["source_spans"]:
+            return
+        anchor = previous["source_spans"][0]
+        ranked = []
+        for index, chunk in enumerate(chunks):
+            for span in chunk["source_spans"]:
+                if span["page"] == anchor["page"]:
+                    x0, y0 = span["bbox"][:2]
+                    distance = abs(x0 - anchor["bbox"][0]) + abs(y0 - anchor["bbox"][1])
+                    ranked.append((chunk["speech_text"] != previous["speech_text"], distance, index))
+        if ranked:
+            changed, _, index = min(ranked)
+            self.database.execute("INSERT INTO playback VALUES (?,?,?,?,?)",
+                                  (doc, profile, index, 0 if changed else row["seconds"], time.time()))
 
     def begin(self, kind, run, **args):
         if kind in self.operation_tasks:
@@ -216,6 +269,7 @@ class Library:
         merged = self.settings | changes
         SpeechConfig(*(merged[k] for k in ("provider", "voice", "speed")))
         if (merged["mode"] not in {"original", "academic"} or merged["parser"] not in {"pymupdf", "auto", "mineru"}
+                or merged["ui_language"] not in {"en", "zh"}
                 or merged["theme"] not in {"light", "dark", "system"} or not isinstance(merged["mineru"], str)
                 or type(merged["playback_rate"]) not in (float, int) or not .5 <= merged["playback_rate"] <= 2):
             raise ValueError("Invalid settings.")
@@ -226,6 +280,19 @@ class Library:
 
     def speech_config(self, args):
         return SpeechConfig(args["provider"], args["voice"], args["speed"])
+
+    async def voice_preview(self, progress, config):
+        text = ("你好，欢迎使用 ListenPDF。你可以用这个声音听论文。"
+                if config.voice.startswith("zh-CN-") else
+                "This is how this voice sounds when reading with ListenPDF.")
+        return str(await self.cache.get(text, config))
+
+    async def caption_preview(self, progress, doc, profile, index, config):
+        found = find_caption(self.get_document(doc, profile)["chunks"], index)
+        if not found:
+            raise ValueError("This caption could not be located.")
+        _, _, caption = found
+        return str(await self.cache.get(caption["text"], config))
 
     def save(self, doc, profile, position, seconds):
         if type(position) is not int or position < 0 or type(seconds) not in (int, float) or not 0 <= seconds < 86400:
@@ -265,6 +332,16 @@ class Library:
             return {"documents": self.list_documents(), "settings": self.settings, "model_ready": self.kokoro.ready()}
         if action == "prepare":
             return self.begin("parse", self.prepare, **args)
+        if action == "import_link":
+            return self.begin("parse", self.import_link, value=args["value"])
+        if action == "import_zotero":
+            return self.begin("parse", self.import_zotero, key=args["key"])
+        if action in {"search_arxiv", "search_zotero"}:
+            return self.begin("paper search", self.find_papers, source=action[7:], value=args["value"])
+        if action == "open_import_source":
+            if not await asyncio.to_thread(webbrowser.open, str(public_url(args["url"]))):
+                raise ValueError("Could not open the source in your browser.")
+            return None
         if action == "operation":
             return self.operations[args["token"]]
         if action == "documents":
@@ -273,6 +350,14 @@ class Library:
             return self.settings_update(args)
         if action == "save":
             return self.save(**args)
+        if action == "voice_preview":
+            return self.begin("voice preview", self.voice_preview, config=self.speech_config(args))
+        if action == "caption_preview":
+            return self.begin("voice preview", self.caption_preview, doc=args["doc"], profile=args["profile"],
+                              index=args["index"], config=self.speech_config(args))
+        if action == "explain_term":
+            chunks = self.get_document(args["doc"], args["profile"])["chunks"]
+            return explain_term(chunks, args["term"], args["index"])
         if action == "start":
             doc, profile, token = (args[k] for k in ("id", "profile", "token"))
             config = self.speech_config(args)
@@ -312,7 +397,7 @@ class Library:
             return self.begin("model download", self.kokoro.download)
         if action == "cancel_operation":
             state = self.operations[args["token"]]
-            if state["kind"] in {"model download", "export"} and state["status"] == "running":
+            if state["kind"] in {"model download", "export", "voice preview"} and state["status"] == "running":
                 task = self.operation_tasks[state["kind"]]
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -321,8 +406,8 @@ class Library:
                     self.operation_tasks.pop(state["kind"])
             return state
         if action == "remove_model":
-            if "model download" in self.operation_tasks or "export" in self.operation_tasks:
-                raise ValueError("Cancel the download or export before removing the model.")
+            if {"model download", "export", "voice preview"} & self.operation_tasks.keys():
+                raise ValueError("Cancel the active audio operation before removing the model.")
             if self.scheduler.config and self.scheduler.config.provider == "kokoro":
                 await self.scheduler.stop()
             await self.kokoro.unload()
@@ -330,8 +415,8 @@ class Library:
         if action == "cache_size":
             return sum(file.stat().st_size for file in self.cache.directory.glob("*.mp3"))
         if action == "clear_cache":
-            if "export" in self.operation_tasks:
-                raise ValueError("Cancel the export before clearing cache.")
+            if {"export", "voice preview"} & self.operation_tasks.keys():
+                raise ValueError("Cancel the active audio operation before clearing cache.")
             await self.scheduler.stop()
             self.active = None
             for path in self.cache.directory.glob("*.mp3"):
