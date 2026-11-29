@@ -145,7 +145,8 @@ class Library:
         parser_path = hashlib.sha256(mineru.encode()).hexdigest()[:12] if mineru and parser != "pymupdf" else ""
         if parser != "pymupdf" and ocr_language != "en":
             parser_path += f":ocr={ocr_language}"
-        profile = f"3/{mode}/{parser}/{parser_path}"
+        revision = 4 if mode == "academic" else 3
+        profile = f"{revision}/{mode}/{parser}/{parser_path}"
         created = False
         if source:
             source = Path(source)
@@ -218,14 +219,17 @@ class Library:
         return await search_zotero(value)
 
     def restore_previous_progress(self, doc, profile, parser, chunks):
-        previous_profile = "2/" + profile.split("/", 1)[1]
-        row = self.database.execute("""
-            SELECT p.seconds, c.content, e.metadata FROM playback p
-            JOIN chunks c ON (c.doc, c.profile, c.position) = (p.doc, p.profile, p.position)
-            JOIN editions e ON (e.doc, e.profile) = (p.doc, p.profile)
-            WHERE p.doc = ? AND p.profile = ?
-        """, (doc, previous_profile)).fetchone()
-        if row is None or json.loads(row["metadata"])["parser"] != parser:
+        revision, settings = profile.split("/", 1)
+        for older_revision in range(int(revision) - 1, 1, -1):
+            row = self.database.execute("""
+                SELECT p.seconds, c.content, e.metadata FROM playback p
+                JOIN chunks c ON (c.doc, c.profile, c.position) = (p.doc, p.profile, p.position)
+                JOIN editions e ON (e.doc, e.profile) = (p.doc, p.profile)
+                WHERE p.doc = ? AND p.profile = ?
+            """, (doc, f"{older_revision}/{settings}")).fetchone()
+            if row is not None and json.loads(row["metadata"])["parser"] == parser:
+                break
+        else:
             return
         previous = json.loads(row["content"])
         if not previous["source_spans"]:

@@ -4,7 +4,7 @@ ListenPDF 是一款 Windows 桌面 PDF 听读工具，适合边听边看中英�
 
 ## 快速开始
 
-1. 从发布页下载 `ListenPDF-0.3.0-windows-x64.zip`，解压整个目录。需要 Windows x64、Python 3.13 和 WebView2。 [GitHub Releases](https://github.com/CharmanY1n/ListenPDF/releases/latest) · [Python 3.13](https://www.python.org/downloads/windows/) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
+1. 从发布页下载 `ListenPDF-0.3.1-windows-x64.zip`，解压整个目录。需要 Windows x64、Python 3.13 和 WebView2。 [GitHub Releases](https://github.com/CharmanY1n/ListenPDF/releases/latest) · [Python 3.13](https://www.python.org/downloads/windows/) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
 2. 首次运行解压目录中的 `Setup-ListenPDF.cmd`，等依赖配置完成。以后直接打开同一目录的 `listenpdf.exe`。
 3. 把 PDF 拖进窗口，点击播放。想跳着听时，可以直接点正文段落或章节列表。在设置里可切换中英文界面。
 

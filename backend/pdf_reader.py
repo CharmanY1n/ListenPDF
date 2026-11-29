@@ -15,6 +15,8 @@ from backend.language import HAN
 
 REFERENCES = re.compile(r"(?:\d+[. ]+)?(?:references|bibliography|works cited)\s*:?", re.I)
 APPENDIX = re.compile(r"(?:appendix|supplementary material)\b.{0,80}", re.I)
+ARXIV_STAMP = re.compile(r"arxiv\s*:\s*(?:\d{4}\.\d{4,5}|[a-z][\w.-]*/\d{7})(?:v\d+)?"
+                         r"(?:\s*\[[a-z][\w.-]*\])?(?:\s+\d{1,2}\s+[a-z]{3}\s+\d{4})?", re.I)
 NUMBERED_CITATION = re.compile(r"(?<=[A-Za-z]) +\[(?:\d{1,3}|\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?:[,;]\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)+)\](?=[.,;:!?]|$)")
 AUTHOR_YEAR = re.compile(r" +\([A-Z][\w’'-]+(?: et al\.| (?:and|&) [A-Z][\w’'-]+)?[,]? (?:19|20)\d{2}[a-z]?\)")
 AUTHOR_MARK = re.compile(r"[0-9¹²³⁴⁵⁶⁷⁸⁹⁰,，*†‡]+")
@@ -212,6 +214,11 @@ def paragraphs_for_mode(blocks, sizes, mode):
     references = False
     for block in blocks:
         text = block.text.strip()
+        if ARXIV_STAMP.fullmatch(text):
+            width = sizes[block.page - 1][0]
+            left, top, right, bottom = block.bbox
+            if bottom - top > 3 * (right - left) and (right <= width * .12 or left >= width * .88):
+                continue
         key = " ".join(text.casefold().split())
         if margin(block) and (len(duplicates[key]) > 1 or re.fullmatch(r"\d{1,4}", text)):
             continue

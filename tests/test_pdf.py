@@ -48,6 +48,27 @@ class PdfTests(unittest.TestCase):
         self.assertEqual([s["page"] for s in item["source_spans"]], [1, 2])
         self.assertIn("Journal name", self.parse(write, "original")["chunks"][0]["speech_text"])
 
+    def test_academic_skips_arxiv_side_stamps_but_keeps_body_text(self):
+        stamp = "arXiv:2412.19437v2 [cs.CL] 18 Feb 2025"
+        old_stamp = "arXiv:hep-th/9901001v1"
+        citation = "The method is described in arXiv:2412.19437v2."
+
+        def write(pdf):
+            page = pdf.new_page()
+            page.insert_text((25, 390), stamp, rotate=90)
+            page.insert_text((page.rect.width - 25, 190), old_stamp, rotate=270)
+            page.insert_text((27, 680), "An explanatory sidebar.", rotate=90)
+            page.insert_text((72, 260), citation)
+            page.insert_text((72, 320), stamp)
+
+        academic = self.parse(write)["chunks"]
+        self.assertEqual([item["speech_text"] for item in academic],
+                         [citation, stamp, "An explanatory sidebar."])
+        self.assertGreater(academic[1]["source_spans"][0]["bbox"][0], 50)
+        original = [item["speech_text"] for item in self.parse(write, "original")["chunks"]]
+        self.assertEqual(original.count(stamp), 2)
+        self.assertIn(old_stamp, original)
+
     def test_scan_is_readable_as_pdf_with_diagnostic(self):
         def write(pdf):
             with pymupdf.open() as original:

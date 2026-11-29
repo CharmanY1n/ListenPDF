@@ -98,13 +98,18 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             try:
                 first = await app.prepare(lambda **_: None, source=str(source))
                 doc, profile = first["id"], first["profile"]
-                legacy = "2/" + profile.split("/", 1)[1]
-                app.database.execute("INSERT INTO editions VALUES (?,?,?)", (doc, legacy, json.dumps({"parser": "pymupdf"})))
-                app.database.execute("INSERT INTO chunks VALUES (?,?,?,?)",
-                                     (doc, legacy, 2, json.dumps(first["chunks"][1])))
-                app.save(doc, legacy, 2, 3.25)
-                app.database.execute("DELETE FROM editions WHERE doc = ? AND profile = ?", (doc, profile))
-                restored = await app.prepare(lambda **_: None, doc=doc)
-                self.assertEqual(restored["progress"], {"position": 1, "seconds": 3.25})
+                for revision in (2, 3):
+                    with self.subTest(revision=revision):
+                        legacy = f"{revision}/" + profile.split("/", 1)[1]
+                        self.assertNotEqual(legacy, profile)
+                        app.database.execute("INSERT INTO editions VALUES (?,?,?)",
+                                             (doc, legacy, json.dumps({"parser": "pymupdf"})))
+                        app.database.execute("INSERT INTO chunks VALUES (?,?,?,?)",
+                                             (doc, legacy, 2, json.dumps(first["chunks"][1])))
+                        seconds = revision + .25
+                        app.save(doc, legacy, 2, seconds)
+                        app.database.execute("DELETE FROM editions WHERE doc = ? AND profile = ?", (doc, profile))
+                        restored = await app.prepare(lambda **_: None, doc=doc)
+                        self.assertEqual(restored["progress"], {"position": 1, "seconds": seconds})
             finally:
                 app.database.close()
