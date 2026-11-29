@@ -2,10 +2,15 @@ const MENU_ID = 'listenpdf-open-attachment';
 const EXECUTABLE_PREF = 'listenpdf.executable';
 const localFile = Components.Constructor('@mozilla.org/file/local;1', 'nsIFile', 'initWithPath');
 const menuListeners = new WeakMap();
+let registeredMenu;
 
-function selectedPdf(window) {
-    const selected = window.ZoteroPane.getSelectedItems();
-    return selected.length === 1 && selected[0].isPDFAttachment() ? selected[0] : null;
+function selectedPdf(items = []) {
+    if (items.length !== 1) return null;
+    const [item] = items;
+    if (item.isPDFAttachment()) return item;
+    if (!item.isRegularItem()) return null;
+    const pdfs = Zotero.Items.get(item.getAttachments()).filter(attachment => attachment.isPDFAttachment());
+    return pdfs.length === 1 ? pdfs[0] : null;
 }
 
 async function chooseExecutable(window, chinese) {
@@ -17,20 +22,20 @@ async function chooseExecutable(window, chinese) {
 
     const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs');
     const picker = new FilePicker();
-    picker.init(window, chinese ? '选择 listenpdf.exe' : 'Choose listenpdf.exe', picker.modeOpen);
+    picker.init(window, chinese ? '选择 ListenPDF 程序（listenpdf.exe）' : 'Choose the ListenPDF app (listenpdf.exe)', picker.modeOpen);
     picker.appendFilter('ListenPDF', 'listenpdf.exe');
     if (await picker.show() !== picker.returnOK) return null;
-    const executable = picker.file;
-    if (!executable || executable.leafName.toLowerCase() !== 'listenpdf.exe') {
+    const path = picker.file;
+    const executable = path ? new localFile(path) : null;
+    if (!executable?.isFile() || executable.leafName.toLowerCase() !== 'listenpdf.exe') {
         window.alert(chinese ? '请选择 listenpdf.exe。' : 'Please choose listenpdf.exe.');
         return null;
     }
-    Zotero.Prefs.set(EXECUTABLE_PREF, executable.path);
+    Zotero.Prefs.set(EXECUTABLE_PREF, path);
     return executable;
 }
 
-async function openInListenPdf(window, chinese) {
-    const attachment = selectedPdf(window);
+async function openInListenPdf(window, chinese, attachment) {
     if (!attachment) return;
     const path = await attachment.getFilePathAsync();
     if (!path) {
@@ -41,21 +46,25 @@ async function openInListenPdf(window, chinese) {
     if (executable) await Zotero.Utilities.Internal.exec(executable, ['--zotero-pdf', path]);
 }
 
+function handleCommand(window, chinese, attachment) {
+    void openInListenPdf(window, chinese, attachment).catch(error => {
+        Zotero.logError(error);
+        const message = chinese ? '无法打开 ListenPDF。' : 'Could not open ListenPDF.';
+        window.alert(`${message}\n\n${error.message || error}`);
+    });
+}
+
 function onMainWindowLoad({ window }) {
-    if (!Zotero.isWin || window.document.getElementById(MENU_ID)) return;
+    if (!Zotero.isWin || Zotero.MenuManager || window.document.getElementById(MENU_ID)) return;
     const menu = window.document.getElementById('zotero-itemmenu');
     if (!menu) return;
     const chinese = Zotero.locale?.startsWith('zh');
     const item = window.document.createXULElement('menuitem');
     item.id = MENU_ID;
     item.setAttribute('label', chinese ? '用 ListenPDF 收听' : 'Listen with ListenPDF');
-    item.addEventListener('command', () => {
-        void openInListenPdf(window, chinese).catch(error => {
-            Zotero.logError(error);
-            window.alert(chinese ? '无法打开 ListenPDF。' : 'Could not open ListenPDF.');
-        });
-    });
-    const update = () => { item.hidden = !selectedPdf(window); };
+    const selection = () => selectedPdf(window.ZoteroPane.getSelectedItems());
+    item.addEventListener('command', () => handleCommand(window, chinese, selection()));
+    const update = () => { item.hidden = !selection(); };
     menu.addEventListener('popupshowing', update);
     menu.appendChild(item);
     menuListeners.set(window, update);
@@ -68,8 +77,25 @@ function onMainWindowUnload({ window }) {
     window.document.getElementById(MENU_ID)?.remove();
 }
 
-function startup() {}
+function startup({ id }) {
+    if (!Zotero.isWin || !Zotero.MenuManager) return;
+    const chinese = Zotero.locale?.startsWith('zh');
+    registeredMenu = Zotero.MenuManager.registerMenu({
+        pluginID: id, menuID: MENU_ID, target: 'main/library/item',
+        menus: [{
+            menuType: 'menuitem',
+            onShowing(_event, context) {
+                context.setVisible(Boolean(selectedPdf(context.items)));
+                context.menuElem?.setAttribute('label', chinese ? '用 ListenPDF 收听' : 'Listen with ListenPDF');
+            },
+            onCommand(event, context) {
+                handleCommand(event.target.ownerGlobal, chinese, selectedPdf(context.items));
+            },
+        }],
+    });
+}
 function shutdown(_data, reason) {
     if (reason === APP_SHUTDOWN) return;
+    if (registeredMenu) Zotero.MenuManager.unregisterMenu(registeredMenu);
     for (const window of Zotero.getMainWindows()) onMainWindowUnload({ window });
 }

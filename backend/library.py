@@ -11,14 +11,18 @@ import webbrowser
 
 from backend.audio import AudioCache, Scheduler, SpeechConfig
 from backend.link_import import fetch_pdf, public_url
+from backend.local_model import explain_with_ollama, valid_model, valid_port
 from backend.paper_sources import search_arxiv, search_zotero, zotero_pdf_path
 from backend.pdf_reader import parse_pdf
 from backend.providers import EdgeProvider, KokoroProvider, merge_mp3
-from backend.reading_aids import caption_references, explain_term, find_caption
+from backend.reading_aids import caption_references, explain_term, find_caption, normalize_term
 
 DEFAULTS = {
     "provider": "edge", "voice": "en-US-GuyNeural", "speed": 85, "playback_rate": 1,
     "mode": "academic", "parser": "pymupdf", "mineru": "", "theme": "system", "ui_language": "en",
+    "ocr_language": "en",
+    "auto_voice": True,
+    "ollama_model": "", "ollama_port": 11434,
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -137,7 +141,10 @@ class Library:
 
     async def prepare(self, progress, doc=None, source=None, display_name=None):
         mode, parser, mineru = (self.settings[k] for k in ("mode", "parser", "mineru"))
+        ocr_language = self.settings["ocr_language"]
         parser_path = hashlib.sha256(mineru.encode()).hexdigest()[:12] if mineru and parser != "pymupdf" else ""
+        if parser != "pymupdf" and ocr_language != "en":
+            parser_path += f":ocr={ocr_language}"
         profile = f"3/{mode}/{parser}/{parser_path}"
         created = False
         if source:
@@ -161,7 +168,7 @@ class Library:
                 warning.startswith("MinerU fallback unavailable") for warning in stored["warnings"]
             )
             if not existing or failed_fallback:
-                parsed = await asyncio.to_thread(parse_pdf, path, mode, parser, mineru or None)
+                parsed = await asyncio.to_thread(parse_pdf, path, mode, parser, mineru or None, ocr_language)
                 chunks = parsed.pop("chunks")
                 self.database.execute("BEGIN")
                 try:
@@ -267,8 +274,11 @@ class Library:
         if not changes.keys() <= DEFAULTS.keys():
             raise ValueError("Unknown setting.")
         merged = self.settings | changes
-        SpeechConfig(*(merged[k] for k in ("provider", "voice", "speed")))
+        SpeechConfig(*(merged[k] for k in ("provider", "voice", "speed", "auto_voice")))
+        if not valid_model(merged["ollama_model"]) or not valid_port(merged["ollama_port"]):
+            raise ValueError("Enter a valid Ollama model name and port.")
         if (merged["mode"] not in {"original", "academic"} or merged["parser"] not in {"pymupdf", "auto", "mineru"}
+                or merged["ocr_language"] not in {"en", "ch"}
                 or merged["ui_language"] not in {"en", "zh"}
                 or merged["theme"] not in {"light", "dark", "system"} or not isinstance(merged["mineru"], str)
                 or type(merged["playback_rate"]) not in (float, int) or not .5 <= merged["playback_rate"] <= 2):
@@ -279,7 +289,7 @@ class Library:
         return merged
 
     def speech_config(self, args):
-        return SpeechConfig(args["provider"], args["voice"], args["speed"])
+        return SpeechConfig(args["provider"], args["voice"], args["speed"], self.settings["auto_voice"])
 
     async def voice_preview(self, progress, config):
         text = ("你好，欢迎使用 ListenPDF。你可以用这个声音听论文。"
@@ -293,6 +303,18 @@ class Library:
             raise ValueError("This caption could not be located.")
         _, _, caption = found
         return str(await self.cache.get(caption["text"], config))
+
+    async def model_term(self, progress, doc, profile, term, index):
+        model = self.settings["ollama_model"]
+        if not model:
+            raise ValueError("Set an Ollama model in Settings first.")
+        chunks = self.get_document(doc, profile)["chunks"]
+        if type(index) is not int or not 0 <= index < len(chunks):
+            raise ValueError("Choose a readable paragraph first.")
+        return await explain_with_ollama(
+            model, self.settings["ollama_port"], normalize_term(term), chunks[index]["speech_text"],
+            self.settings["ui_language"],
+        )
 
     def save(self, doc, profile, position, seconds):
         if type(position) is not int or position < 0 or type(seconds) not in (int, float) or not 0 <= seconds < 86400:
@@ -358,6 +380,8 @@ class Library:
         if action == "explain_term":
             chunks = self.get_document(args["doc"], args["profile"])["chunks"]
             return explain_term(chunks, args["term"], args["index"])
+        if action == "model_term":
+            return self.begin("term model", self.model_term, **args)
         if action == "start":
             doc, profile, token = (args[k] for k in ("id", "profile", "token"))
             config = self.speech_config(args)
@@ -397,7 +421,7 @@ class Library:
             return self.begin("model download", self.kokoro.download)
         if action == "cancel_operation":
             state = self.operations[args["token"]]
-            if state["kind"] in {"model download", "export", "voice preview"} and state["status"] == "running":
+            if state["kind"] in {"model download", "export", "voice preview", "term model"} and state["status"] == "running":
                 task = self.operation_tasks[state["kind"]]
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)

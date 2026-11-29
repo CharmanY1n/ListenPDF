@@ -4,18 +4,25 @@ import type { Language } from './i18n';
 export type Settings = {
   provider: 'edge' | 'kokoro';
   voice: string;
+  auto_voice: boolean;
   speed: number;
   playback_rate: number;
   mode: 'academic' | 'original';
   parser: 'pymupdf' | 'mineru' | 'auto';
+  ocr_language: 'en' | 'ch';
   mineru: string;
   theme: 'light' | 'dark' | 'system';
   ui_language: Language;
+  ollama_model: string;
+  ollama_port: number;
 };
 
 export const defaultSettings: Settings = {
   provider: 'edge', voice: 'en-US-GuyNeural', speed: 85, playback_rate: 1,
+  auto_voice: true,
   mode: 'academic', parser: 'pymupdf', mineru: '', theme: 'system', ui_language: 'en',
+  ocr_language: 'en',
+  ollama_model: '', ollama_port: 11434,
 };
 
 export const voices = {

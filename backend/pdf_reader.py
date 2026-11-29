@@ -11,6 +11,8 @@ import unicodedata
 
 import pymupdf
 
+from backend.language import HAN
+
 REFERENCES = re.compile(r"(?:\d+[. ]+)?(?:references|bibliography|works cited)\s*:?", re.I)
 APPENDIX = re.compile(r"(?:appendix|supplementary material)\b.{0,80}", re.I)
 NUMBERED_CITATION = re.compile(r"(?<=[A-Za-z]) +\[(?:\d{1,3}|\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?:[,;]\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)+)\](?=[.,;:!?]|$)")
@@ -24,7 +26,6 @@ SECTION_NAMES = {"abstract", "introduction", "background", "related work", "meth
                  "methodology", "experiment", "experiments", "experimental setup", "results",
                  "discussion", "limitations", "conclusion", "conclusions", "references", "appendix",
                  "摘要", "引言", "绪论", "相关工作", "研究方法", "实验", "实验结果", "讨论", "结论", "参考文献", "附录"}
-HAN = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af"
 CJK_PUNCTUATION = "，。！？、；：）】》」』“”‘’（）【《「『"
 HAN_SPACE = re.compile(rf"(?<=[{HAN}])\s+(?=[{HAN}{CJK_PUNCTUATION}])|"
                        rf"(?<=[{CJK_PUNCTUATION}])\s+(?=[{HAN}])")
@@ -321,13 +322,13 @@ class TableText(HTMLParser):
             self.parts.append(data.strip())
 
 
-def mineru_blocks(path, sizes, command=None):
+def mineru_blocks(path, sizes, command=None, ocr_language="en"):
     executable = command or shutil.which("mineru")
     if not executable:
         raise ValueError("Install the optional MinerU 2.x local CLI or set its executable in Settings.")
     with tempfile.TemporaryDirectory(prefix="listenpdf-mineru-") as directory:
         completed = subprocess.run(
-            [executable, "-p", str(path), "-o", directory, "-b", "pipeline", "-m", "auto", "-d", "cpu", "-l", "en"],
+            [executable, "-p", str(path), "-o", directory, "-b", "pipeline", "-m", "auto", "-d", "cpu", "-l", ocr_language],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -401,16 +402,16 @@ def document_sections(blocks, chunks, outline):
     return [indexed[index] for index in sorted(indexed)]
 
 
-def parse_pdf(path, mode, parser="pymupdf", command=None):
+def parse_pdf(path, mode, parser="pymupdf", command=None, ocr_language="en"):
     blocks, sizes, warnings, outline = extract(path)
     used_parser = "pymupdf"
     if parser == "mineru":
-        blocks = mineru_blocks(path, sizes, command)
+        blocks = mineru_blocks(path, sizes, command, ocr_language)
         used_parser = parser
     elif parser == "auto" and (not blocks or any("little or no" in note or "glyphs" in note
                                                 or "complex layout" in note for note in warnings)):
         try:
-            blocks = mineru_blocks(path, sizes, command)
+            blocks = mineru_blocks(path, sizes, command, ocr_language)
             used_parser = "mineru"
         except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             warnings.append(f"MinerU fallback unavailable. {error}")

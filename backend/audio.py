@@ -1,10 +1,20 @@
 import asyncio
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 from typing import Protocol
+
+from backend.language import chinese_text
+
+
+EDGE_LANGUAGE_PAIRS = {
+    "en-US-GuyNeural": "zh-CN-YunxiNeural",
+    "zh-CN-YunxiNeural": "en-US-GuyNeural",
+    "en-US-JennyNeural": "zh-CN-XiaoxiaoNeural",
+    "zh-CN-XiaoxiaoNeural": "en-US-JennyNeural",
+}
 
 
 @dataclass(frozen=True)
@@ -12,6 +22,7 @@ class SpeechConfig:
     provider: str
     voice: str
     speed: int
+    auto_voice: bool = False
 
     def __post_init__(self):
         voices = {
@@ -22,6 +33,19 @@ class SpeechConfig:
             raise ValueError("Choose a voice supported by the selected engine.")
         if type(self.speed) is not int or not 60 <= self.speed <= 120:
             raise ValueError("Generation speed must be between 60% and 120%.")
+        if type(self.auto_voice) is not bool:
+            raise ValueError("Invalid automatic voice setting.")
+
+    def for_text(self, text):
+        if not self.auto_voice or self.provider != "edge":
+            return self
+        voice = self.voice
+        if chinese_text(text) != voice.startswith("zh-CN-") and any(character.isalpha() for character in text):
+            voice = EDGE_LANGUAGE_PAIRS[voice]
+        return SpeechConfig(self.provider, voice, self.speed)
+
+    def supports(self, text):
+        return self.provider != "kokoro" or not chinese_text(text)
 
 
 class TTSProvider(Protocol):
@@ -39,11 +63,15 @@ class AudioCache:
         self.lock = asyncio.Lock()
 
     def target(self, text, config):
-        key = json.dumps([asdict(config), self.providers[config.provider].revision, "mp3", text],
+        config = config.for_text(text)
+        voice_settings = {"provider": config.provider, "voice": config.voice, "speed": config.speed}
+        key = json.dumps([voice_settings, self.providers[config.provider].revision, "mp3", text],
                          ensure_ascii=False, sort_keys=True)
         return self.directory / (hashlib.sha256(key.encode()).hexdigest() + ".mp3")
 
     def lookup(self, text, config):
+        if not config.supports(text):
+            return None
         target = self.target(text, config)
         try:
             return target if target.stat().st_size else None
@@ -51,6 +79,9 @@ class AudioCache:
             return None
 
     async def get(self, text, config):
+        config = config.for_text(text)
+        if not config.supports(text):
+            raise ValueError("Kokoro currently reads English. Select Edge for Mandarin speech.")
         async with self.lock:
             target = self.lookup(text, config)
             if target is not None:

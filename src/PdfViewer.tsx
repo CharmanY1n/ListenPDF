@@ -55,7 +55,13 @@ export function PdfViewer({ document, spans, location, jump, canPlay, language, 
     void import('pdfjs-dist').then(({ GlobalWorkerOptions, getDocument }) => {
       if (!alive) return;
       GlobalWorkerOptions.workerSrc = workerURL;
-      task = getDocument({ url: convertFileSrc(document.path), isEvalSupported: false });
+      const assets = new URL('pdfjs/', window.document.baseURI);
+      task = getDocument({
+        url: convertFileSrc(document.path), isEvalSupported: false,
+        cMapUrl: new URL('cmaps/', assets).href, cMapPacked: true,
+        standardFontDataUrl: new URL('standard_fonts/', assets).href,
+        useSystemFonts: true,
+      });
       return task.promise;
     }).then(result => {
       if (alive && result) setPdf(result);

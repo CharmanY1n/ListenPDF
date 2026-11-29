@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import pymupdf
 
@@ -10,6 +11,37 @@ from backend.library import Library
 
 
 class LibraryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scan_language_has_an_independent_mineru_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "scan.pdf"
+            with pymupdf.open() as pdf:
+                pdf.new_page()
+                pdf.save(source)
+            app = Library(root / "library")
+            try:
+                app.settings_update({"parser": "auto"})
+                with patch("backend.library.parse_pdf") as parse:
+                    parse.side_effect = lambda *args: {
+                        "pages": 1, "parser": "mineru", "warnings": [], "sections": [],
+                        "chunks": [{"speech_text": args[-1], "source_spans": [
+                            {"page": 1, "paragraph_id": 0, "bbox": [10, 10, 20, 20]}
+                        ]}],
+                    }
+                    english = await app.prepare(lambda **_: None, source=source)
+                    app.save(english["id"], english["profile"], 0, 2)
+                    app.settings_update({"ocr_language": "ch"})
+                    chinese = await app.prepare(lambda **_: None, doc=english["id"])
+                    self.assertNotEqual(english["profile"], chinese["profile"])
+                    self.assertEqual(parse.call_args.args[-1], "ch")
+                    app.settings_update({"ocr_language": "en"})
+                    restored = await app.prepare(lambda **_: None, doc=english["id"])
+                    self.assertEqual(restored["profile"], english["profile"])
+                    self.assertEqual(restored["progress"]["seconds"], 2)
+                    self.assertEqual(parse.call_count, 2)
+            finally:
+                app.database.close()
+
     async def test_import_deduplicates_and_progress_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

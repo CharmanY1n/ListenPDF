@@ -46,6 +46,27 @@ class AudioTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.001)
         await asyncio.wait_for(wait(), 2)
 
+    def test_automatic_edge_voice_routes_per_segment_and_reuses_explicit_cache(self):
+        english = "The introduction includes 中文 and other technical terms."
+        chinese = "模型读取 PDF，可以连续朗读。"
+        auto = SpeechConfig("edge", "en-US-JennyNeural", 85, auto_voice=True)
+        mandarin = SpeechConfig("edge", "zh-CN-XiaoxiaoNeural", 85)
+        self.assertEqual(auto.for_text(chinese), mandarin)
+        self.assertEqual(auto.for_text(english).voice, "en-US-JennyNeural")
+        self.assertEqual(mandarin.for_text(english), mandarin)
+        self.assertEqual(self.cache.target(chinese, auto), self.cache.target(chinese, mandarin))
+        self.assertNotEqual(self.cache.target(chinese, auto), self.cache.target(chinese, self.config))
+        self.assertEqual(SpeechConfig("edge", "zh-CN-YunxiNeural", 85, True).for_text("123").voice,
+                         "zh-CN-YunxiNeural")
+
+    async def test_chinese_kokoro_does_not_reuse_an_english_voice_or_switch_engines(self):
+        text = "中文不应通过英文语音合成。"
+        local = SpeechConfig("kokoro", "am_michael", 85, True)
+        self.assertIsNone(self.cache.lookup(text, local))
+        with self.assertRaisesRegex(ValueError, "Kokoro currently reads English"):
+            await self.cache.get(text, local)
+        self.assertEqual(self.voice.calls, [])
+
     async def test_first_audio_before_next_and_bounded_lookahead(self):
         await self.scheduler.start(1, ["one", "two", "three"], self.config, 0)
         (await self.gate("one")).set()

@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use serde_json::{json, Value};
 use std::{
@@ -76,24 +76,31 @@ impl Engine {
             }
         })?;
 
-        let bundled = app
-            .path()
-            .resource_dir()
-            .map_err(|e| e.to_string())?
-            .join("engine")
-            .join("listenpdf-engine.exe");
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        let bundled = resources.join("engine/listenpdf-engine.exe");
         let mut command = if bundled.is_file() {
             Command::new(bundled)
-        } else if cfg!(debug_assertions) {
-            let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-            let interpreter = std::env::var_os("LISTENPDF_PYTHON")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| source.join(".venv/Scripts/python.exe"));
+        } else {
+            let source = if resources.join("backend/main.py").is_file() {
+                resources
+            } else if cfg!(debug_assertions) {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+            } else {
+                return Err("The ListenPDF engine is missing. Extract the entire download or reinstall ListenPDF.".into());
+            };
+            let interpreter = match std::env::var_os("LISTENPDF_PYTHON") {
+                Some(path) => PathBuf::from(path),
+                None => {
+                    let path = source.join(".venv/Scripts/python.exe");
+                    if !path.is_file() && source.join("Setup-ListenPDF.cmd").is_file() {
+                        return Err("Run Setup-ListenPDF.cmd to install the Python runtime, then reopen ListenPDF.".into());
+                    }
+                    path
+                }
+            };
             let mut python = Command::new(interpreter);
             python.arg(source.join("backend/main.py"));
             python
-        } else {
-            return Err("The ListenPDF engine is missing. Reinstall ListenPDF.".into());
         };
         command
             .args(["serve"])

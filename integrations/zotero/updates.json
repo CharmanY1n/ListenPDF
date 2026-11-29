@@ -1,0 +1,19 @@
+{
+  "addons": {
+    "listenpdf@listenpdf.local": {
+      "updates": [
+        {
+          "version": "0.2.3",
+          "update_link": "https://github.com/CharmanY1n/ListenPDF/releases/download/v0.3.0/ListenPDF-Zotero-0.2.3.xpi",
+          "update_hash": "sha256:f1538b3fed703bd1ef78c69e49b3660b17458a9fbea3ed5066a80d8a55dff708",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.0",
+              "strict_max_version": "10.0.*"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

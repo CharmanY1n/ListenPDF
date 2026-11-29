@@ -109,10 +109,15 @@ def explicit_definition(text, term):
     return None
 
 
-def explain_term(chunks, term, position):
+def normalize_term(term):
     term = " ".join(unicodedata.normalize("NFKC", term).split()).strip(".,;:!?，。；：！？()[]\"'“”")
     if not term or len(term) > 80 or not re.search(r"[^\W\d_]", term):
         raise ValueError("Choose or enter a short term.")
+    return term
+
+
+def explain_term(chunks, term, position):
+    term = normalize_term(term)
     for index in sorted(range(len(chunks)), key=lambda index: abs(index - position)):
         chunk = chunks[index]
         if not chunk["source_spans"]:

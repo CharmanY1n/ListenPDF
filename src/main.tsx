@@ -375,8 +375,10 @@ function App() {
   }
 
   async function applySettings(next: Settings) {
-    const parseChanged = next.mode !== settings.mode || next.parser !== settings.parser || next.mineru !== settings.mineru;
-    const voiceChanged = next.provider !== settings.provider || next.voice !== settings.voice || next.speed !== settings.speed;
+    const parseChanged = next.mode !== settings.mode || next.parser !== settings.parser || next.mineru !== settings.mineru
+      || (next.parser !== 'pymupdf' && next.ocr_language !== settings.ocr_language);
+    const voiceChanged = next.provider !== settings.provider || next.voice !== settings.voice || next.speed !== settings.speed
+      || (next.provider === 'edge' && next.auto_voice !== settings.auto_voice);
     if (voiceChanged || parseChanged) {
       await saveProgress(index, voiceChanged && !parseChanged ? 0 : undefined);
       await stopAudio();
@@ -562,7 +564,8 @@ function App() {
                 segment: index + 1, total: doc.chunks.length,
               })}</p>
               <TermLookup key={doc.id + ':' + doc.profile} pdf={doc} index={index}
-                text={original ? current.original_text : current.speech_text} language={settings.ui_language} onLocate={locate} />
+                text={original ? current.original_text : current.speech_text} language={settings.ui_language}
+                model={settings.ollama_model} modelPort={settings.ollama_port} onLocate={locate} />
               {captions.length > 0 && <details className="reading-aid">
                 <summary>{t('Referenced figures and tables')}</summary>
                 {captions.map(caption => <div className="reading-excerpt" key={caption.index}>
@@ -585,7 +588,8 @@ function App() {
         </div>
         {current && <div className="player">
           <div className="player-status" aria-live="polite">
-            {failed ? <span className="error-text">{state.error}</span> : <span>{
+            {failed ? <span className="error-text">{state.error === 'Kokoro currently reads English. Select Edge for Mandarin speech.'
+              ? t(state.error) : state.error}</span> : <span>{
               play && !audioUrl ? t('Generating segment {segment}…', { segment: index + 1 })
                 : t('Segment {segment} / {total}', { segment: index + 1, total: doc.chunks.length })
             }</span>}

@@ -37,7 +37,10 @@ export function SettingsPanel({ settings, modelReady, apply, clearCache, setMode
     setBusy(true);
     setNotice('');
     try { await action(); }
-    catch (error) { setNotice(message(error)); }
+    catch (error) {
+      const reason = message(error);
+      setNotice(reason === 'Enter a valid Ollama model name and port.' ? t(reason) : reason);
+    }
     finally { setBusy(false); }
   }
 
@@ -69,12 +72,35 @@ export function SettingsPanel({ settings, modelReady, apply, clearCache, setMode
           <option value="pymupdf">PyMuPDF</option><option value="auto">{t('PyMuPDF with MinerU fallback')}</option><option value="mineru">MinerU 2.x</option>
         </select></label>
       </div>
-      {draft.parser !== 'pymupdf' && <label>{t('MinerU executable (optional)')}
-        <input value={draft.mineru} placeholder={t('Use mineru from PATH')} onChange={e => patch({ mineru: e.target.value })} />
+      {draft.provider === 'edge' && <label className="setting-check">
+        <input type="checkbox" checked={draft.auto_voice} onChange={e => patch({ auto_voice: e.target.checked })} />
+        {t('Match English or Mandarin voice to each segment')}
       </label>}
+      {draft.parser !== 'pymupdf' && <div className="fields">
+        <label>{t('MinerU executable (optional)')}
+          <input value={draft.mineru} placeholder={t('Use mineru from PATH')} onChange={e => patch({ mineru: e.target.value })} />
+        </label>
+        <label>{t('Scan language')}<select value={draft.ocr_language}
+          onChange={e => patch({ ocr_language: e.target.value as Settings['ocr_language'] })}>
+          <option value="en">{t('English')}</option><option value="ch">{t('Simplified Chinese and English')}</option>
+        </select></label>
+      </div>}
       <p className="quiet">{t(draft.provider === 'edge'
         ? 'Edge sends reading text to the online speech service.'
         : 'Kokoro synthesizes speech on your computer after model download.')}</p>
+      <details>
+        <summary>{t('Local model for terms')}</summary>
+        <div className="fields model-fields">
+          <label>{t('Downloaded Ollama model')}<input value={draft.ollama_model} maxLength={120}
+            onChange={event => patch({ ollama_model: event.target.value.trim() })} /></label>
+          <label>{t('Ollama port')}<input value={draft.ollama_port || ''} inputMode="numeric" maxLength={5}
+            onChange={event => {
+              const value = event.target.value;
+              if (/^\d{0,5}$/.test(value)) patch({ ollama_port: Number(value) });
+            }} /></label>
+        </div>
+        <p className="quiet">{t('Use the name from ollama list. Leave it blank to turn off model explanations.')}</p>
+      </details>
       <div className="setting-line">
         <div><strong>{t('Kokoro voice model')}</strong><p className="quiet">{modelReady ? t('Installed') : model?.status === 'running'
           ? (model.name ?? t('Connecting…')) + (model.bytes ? ' · ' + fileSize(model.bytes) : '')
