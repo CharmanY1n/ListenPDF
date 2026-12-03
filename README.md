@@ -4,6 +4,10 @@
 
 [下载 Windows x64 版](https://github.com/CharmanY1n/ListenPDF/releases/latest) · [安装 Zotero 插件](integrations/zotero/README.md) · [从源码运行](#从源码运行)
 
+![ListenPDF 桌面端在 PDF 中高亮第二段，右侧显示对应朗读文字，底部显示播放进度。](docs/images/reading.png)
+
+*连续播放测试中的桌面截图。PDF 原文高亮与右侧的朗读段落同步。*
+
 ## 快速开始
 
 1. 从发布页下载 `ListenPDF-0.3.1-windows-x64.zip`，解压整个目录。需要 Windows x64、Python 3.13 和 WebView2。 [GitHub Releases](https://github.com/CharmanY1n/ListenPDF/releases/latest) · [Python 3.13](https://www.python.org/downloads/windows/) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
