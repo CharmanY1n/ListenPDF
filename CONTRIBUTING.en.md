@@ -7,7 +7,7 @@ If you run into a problem while listening to a paper, please open an issue. Tell
 ## Submitting a change
 
 1. Fork this repository and create a branch from `main`.
-2. Work on a feature, bug fix, or documentation change. See the [README](README.en.md) for usage and a map of the code. When updating documentation, keep the Chinese and English versions in sync and check the language links at the top.
+2. Work on a feature, bug fix, or documentation change. See the [README](README.md) for usage and a map of the code. When updating documentation, keep the Chinese and English versions in sync and check the language controls at the top. Keep the English text on the homepage in sync with `README.en.md`.
 3. Run the checks relevant to your changes. The [Windows development guide](docs/windows.en.md#verification) lists the commands.
 4. Open a pull request describing the change, how you tested it, and any scenarios you still need to verify.
 

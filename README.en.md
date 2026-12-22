@@ -1,6 +1,6 @@
 # ListenPDF
 
-[简体中文](README.md) · **English**
+[简体中文](README.md#user-content-listenpdf-chinese) · [**English**](#listenpdf)
 
 **Click a paragraph to hear it read aloud and follow the highlighted text in the PDF.** ListenPDF is a Windows app for reading and listening to papers, books, and articles in English and Chinese. Open a paper from Zotero, jump to the experiments, and listen while you check the figures. Export the audio for your commute and pick up where you left off when you get back.
 
