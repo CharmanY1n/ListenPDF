@@ -6,8 +6,11 @@
 
 ## 验证
 
+先按[从源码运行](../README.md#从源码运行)安装依赖。使用 Node.js 22.13 或更新版本运行下面的测试。`npm test` 会检查 TypeScript 类型和播放顺序，覆盖跳过段落、图注重排与文末边界。
+
 ~~~powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+npm test
 npm run build
 cargo check --manifest-path src-tauri/Cargo.toml --locked
 ~~~

@@ -2,7 +2,7 @@
 
 [简体中文](AGENTS.md) · **English**
 
-- Use [SPEC](SPEC.en.md) for requirements, [DESIGN](DESIGN.en.md) for architectural decisions, and [TASKS](TASKS.en.md) for verification status.
+- Use [SPEC](docs/SPEC.en.md) for requirements, [DESIGN](docs/DESIGN.en.md) for architectural decisions, and [TASKS](docs/TASKS.en.md) for verification status.
 - Work in small steps in dependency order. Start with repeatable tests for scheduling, recovery, caching, and parsing edge cases.
 - Keep the Tauri, React, and Python architecture. Separate PDF parsing, speech synthesis, and the playback interface.
 - Use test doubles to reproduce failures and state transitions. Verify real speech synthesis, the player, and installation through their actual workflows.

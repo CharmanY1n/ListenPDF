@@ -7,17 +7,19 @@
 
 [**English**](#user-content-listenpdf-english)
 
-**点一下论文里想听的段落，跟着声音看原文。** ListenPDF 是一款 Windows 中英文 PDF 听读应用。你可以从 Zotero 打开一篇论文，跳到实验部分，边听边对照高亮的段落。出门前导出音频，回来后接着读。
+**点一下论文里想听的段落，跟着声音看原文。** ListenPDF 是一款 Windows 中英文 PDF 听读应用。可以从 Zotero 打开论文，跳到实验部分，边听边看高亮原文。出门前还能把音频和同步文字一起带走。
 
 [下载 Windows x64 版](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-0.5.0-windows-x64.zip) · [下载 Zotero 插件](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-Zotero-0.2.3.xpi) · [全部版本](https://github.com/CharmanY1n/ListenPDF/releases) · [从源码运行](#从源码运行)
 
-![ListenPDF 桌面端在 PDF 中高亮第二段，右侧显示对应朗读文字，底部显示播放进度。](docs/images/reading.png)
+![中文界面中，PDF 高亮的段落与右侧朗读文本一致，底部显示播放进度。](docs/images/reading-zh.png)
 
 ## 快速开始
 
-1. 下载上方 Windows x64 压缩包，**完整解压**到一个固定目录。保留 `engine` 文件夹和 `WebView2Loader.dll`，双击 `listenpdf.exe`。包内已包含 Python 运行环境，界面使用 [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
+1. 下载上方 **Windows x64 版**，完整解压后双击 `listenpdf.exe`。保留同目录的 `engine` 和 `WebView2Loader.dll`。程序包已包含 Python，界面使用 [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 把 PDF 拖进窗口，点播放。想从中间开始，可以点 PDF 正文中的段落，或在章节列表中选择起点。
-3. 在「设置」中切换中英文界面、声音和语速。听论文可以选「学术」模式，想按提取的原文听可以选「原文」模式。
+3. 在「设置」中切换语言、声音和语速。听论文可以选「学术」模式，想按提取的原文听可以选「原文」模式。要离线朗读，选择「Windows · 离线」并使用已安装的系统语音。
+
+拖入 PDF 就能开始听，无需配置 API。用 Zotero 管理论文的读者还可以安装下面的插件。
 
 ### 从 Zotero 打开
 
@@ -63,7 +65,7 @@
 
 ## 从源码运行
 
-准备 Python 3.13、Node.js 22、Rust stable、Visual Studio C++ Build Tools 和 WebView2。在仓库根目录运行以下 PowerShell 命令。
+准备 Python 3.13、Node.js 22.13 或更新版本、Rust stable、Visual Studio C++ Build Tools 和 WebView2。在仓库根目录运行以下 PowerShell 命令。
 
 ```powershell
 py -3.13 -m venv .venv
@@ -75,10 +77,11 @@ npm run tauri dev
 ### 代码入口
 
 - [桌面界面](src/main.tsx) 和 [PDF 阅读器](src/PdfViewer.tsx) 负责播放交互与高亮，[Tauri 主程序](src-tauri/src/main.rs) 负责桌面窗口和引擎进程。
+- [文库侧栏](src/LibrarySidebar.tsx) 管理待听列表，[播放导航](src/playback.ts) 处理跳过段落与图注顺序，[导出窗口](src/ExportDialog.tsx) 提供音频、听读包和进度交接入口。
 - [Python 后端](backend/main.py) 串联 [论文解析](backend/pdf_reader.py)、[语音引擎](backend/providers.py) 和 [离线听读包](backend/listening_pack.py)。
 - [Zotero 插件](integrations/zotero/README.md) 把文库中的 PDF 交给桌面程序打开。
 
-[构建与测试](docs/windows.md#验证) · [产品规格](SPEC.md) · [技术设计](DESIGN.md) · [开发进度](TASKS.md) · [协作约定](AGENTS.md)
+[构建与测试](docs/windows.md#验证) · [产品规格](docs/SPEC.md) · [技术设计](docs/DESIGN.md) · [开发进度](docs/TASKS.md) · [协作约定](AGENTS.md)
 
 ## 一起开发
 
@@ -97,13 +100,15 @@ ListenPDF 采用 [GNU AGPL-3.0](LICENSE) 开源，第三方组件保留各自的
 
 [Download for Windows x64](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-0.5.0-windows-x64.zip) · [Download the Zotero plugin](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-Zotero-0.2.3.xpi) · [All releases](https://github.com/CharmanY1n/ListenPDF/releases) · [Run from source](#run-from-source)
 
-![ListenPDF highlights the second paragraph in the PDF, shows the narration on the right, and displays playback progress at the bottom.](docs/images/reading.png)
+![ListenPDF highlights the current passage in the PDF, shows the matching text on the right, and tracks playback below.](docs/images/reading.png)
 
 ## Quick start
 
 1. Download the Windows x64 ZIP and **extract the entire archive** to a folder you plan to keep. Leave `engine` and `WebView2Loader.dll` beside `listenpdf.exe`. Double-click `listenpdf.exe` to start. The package includes Python and uses [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) for the interface.
 2. Drag a PDF into the window and press Play. To start partway through, click a paragraph in the PDF or choose a section from the list.
-3. Open **Settings** to change the interface language, voice, and speed. Choose **Academic** for papers or **Original** to hear the text as extracted.
+3. Open **Settings** to change the interface language, voice, and speed. Choose **Academic** for papers or **Original** to hear the text as extracted. To listen offline, select **Windows · Local** and use an installed system voice.
+
+You can start with a PDF and no API key. Install the optional plugin below if you keep your papers in Zotero.
 
 ### Open a PDF from Zotero
 
@@ -149,7 +154,7 @@ Documents, progress, and cached audio stay on your computer. An offline pack con
 
 ## Run from source
 
-Install Python 3.13, Node.js 22, stable Rust, Visual Studio C++ Build Tools, and WebView2. Run these commands in PowerShell from the repository root.
+Install Python 3.13, Node.js 22.13 or later, stable Rust, Visual Studio C++ Build Tools, and WebView2. Run these commands in PowerShell from the repository root.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -161,10 +166,11 @@ npm run tauri dev
 ### Code map
 
 - The [desktop interface](src/main.tsx) and [PDF viewer](src/PdfViewer.tsx) handle playback and highlighting. The [Tauri host](src-tauri/src/main.rs) manages the window and engine process.
+- The [library sidebar](src/LibrarySidebar.tsx) manages the queue, [playback navigation](src/playback.ts) handles skipped passages and caption order, and the [export dialog](src/ExportDialog.tsx) offers audio, listening packs, and progress handoff.
 - The [Python backend](backend/main.py) connects [paper parsing](backend/pdf_reader.py), [speech engines](backend/providers.py), and [offline listening packs](backend/listening_pack.py).
 - The [Zotero plugin](integrations/zotero/README.en.md) opens a PDF from your library in the desktop app.
 
-[Build and test](docs/windows.en.md#verification) · [Product specification](SPEC.en.md) · [Technical design](DESIGN.en.md) · [Development progress](TASKS.en.md) · [Working agreements](AGENTS.en.md)
+[Build and test](docs/windows.en.md#verification) · [Product specification](docs/SPEC.en.md) · [Technical design](docs/DESIGN.en.md) · [Development progress](docs/TASKS.en.md) · [Working agreements](AGENTS.en.md)
 
 ## Contributing
 

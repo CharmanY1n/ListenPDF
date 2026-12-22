@@ -4,6 +4,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { LibrarySidebar, type QueueAction } from './LibrarySidebar';
+import { ExportDialog, type ExportMode } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import { NarrationDialog } from './NarrationDialog';
 import { ReadingSuggestion } from './ReadingSuggestion';
@@ -12,6 +14,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { TermLookup } from './TermLookup';
 import { VoiceSelect } from './VoiceSelect';
 import { translator } from './i18n';
+import { buildPlaybackNavigation } from './playback';
 import { call, defaultSettings, message, voices, waitForOperation,
   type Caption, type Document, type ImportRequest, type LibraryItem, type Narration, type Operation, type Session, type Settings, type Span } from './library';
 import './style.css';
@@ -28,12 +31,7 @@ function clock(seconds: number) {
 function App() {
   const [documents, setDocuments] = useState<LibraryItem[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
-  const [later, setLater] = useState(false);
   const [sorting, setSorting] = useState(false);
-  const visibleDocuments = useMemo(() => {
-    const items = new Map(documents.map(item => [item.id, item]));
-    return later ? queue.flatMap(id => items.get(id) ?? []) : documents;
-  }, [documents, queue, later]);
   const [doc, setDoc] = useState<Document>();
   const [settings, setSettings] = useState(defaultSettings);
   const [showImport, setShowImport] = useState(false);
@@ -85,21 +83,14 @@ function App() {
   const state = session?.states[index];
   const audioPath = state?.status === 'READY' ? state.path : null;
   const audioUrl = audioPath ? convertFileSrc(audioPath) : undefined;
-  const changes = useMemo(() => doc?.chunks.flatMap((chunk, position) =>
-    chunk.skipped || chunk.override ? [position] : []) ?? [], [doc]);
-  const playable = useMemo(() => doc?.chunks.filter(chunk => !chunk.skipped).length ?? 0, [doc]);
-  const order = useMemo(() => settings.inline_captions ? doc?.citation_order : undefined, [doc, settings.inline_captions]);
-  function adjacent(direction: 1 | -1) {
-    let rank = (order ? order.indexOf(index) : index) + direction;
-    while (doc && rank >= 0 && rank < doc.chunks.length) {
-      const position = order ? order[rank] : rank;
-      if (!doc.chunks[position].skipped) return position;
-      rank += direction;
-    }
-    return -1;
-  }
-  const nextIndex = adjacent(1);
-  const previousIndex = adjacent(-1);
+  const chunks = doc?.chunks;
+  const changes = useMemo(() => chunks?.flatMap((chunk, position) =>
+    chunk.skipped || chunk.override ? [position] : []) ?? [], [chunks]);
+  const order = settings.inline_captions ? doc?.citation_order : undefined;
+  const navigation = useMemo(() => buildPlaybackNavigation(chunks ?? [], order), [chunks, order]);
+  const { playable } = navigation;
+  const nextIndex = navigation.next[index] ?? -1;
+  const previousIndex = navigation.previous[index] ?? -1;
   const nextState = session?.states[nextIndex];
   const nextAudioUrl = nextState?.status === 'READY' && nextState.path ? convertFileSrc(nextState.path) : undefined;
   const t = translator(settings.ui_language);
@@ -375,7 +366,7 @@ function App() {
     void updateFocus('focus', position).catch(report);
   }
 
-  async function updateQueue(id: string, op: 'add' | 'remove' | 'up' | 'down') {
+  async function updateQueue(id: string, op: QueueAction) {
     setSorting(true);
     try { setQueue(await call<string[]>('queue', { id, op })); }
     catch (reason) { report(reason); }
@@ -427,9 +418,10 @@ function App() {
     const bookmarks = { ...doc.bookmarks };
     if (index in bookmarks) bookmarks[index] = 0;
     const updated = { ...doc, chunks, bookmarks, citation_order };
-    const next = settings.inline_captions
-      ? citation_order.slice(citation_order.indexOf(index) + 1).find(i => !chunks[i].skipped) : nextIndex;
-    const position = skipped && next !== undefined && next >= 0 ? next : index;
+    // Skipping a reference may move its caption to a later paragraph.
+    const next = skipped && settings.inline_captions
+      ? buildPlaybackNavigation(chunks, citation_order).next[index] : nextIndex;
+    const position = skipped && next >= 0 ? next : index;
     setDoc(updated);
     setOriginal(false);
     setError('');
@@ -571,7 +563,9 @@ function App() {
     }
   }
 
-  async function exportAudio(pack: boolean, cacheOnly = false) {
+  async function exportAudio(mode: ExportMode) {
+    const pack = mode === 'pack';
+    const cacheOnly = mode === 'cache';
     if (!doc || exporting) return;
     exportDialog.current?.close();
     setError('');
@@ -598,46 +592,22 @@ function App() {
     finally { setExportToken(undefined); setExporting(false); setCaching(false); }
   }
 
-  const ready = session?.states.filter(item => item.status === 'READY').length ?? 0;
+  const ready = useMemo(() => session?.states.filter(item => item.status === 'READY').length ?? 0, [session?.states]);
   const voice = settings.provider === 'api' ? settings.speech_voice
     : voices[settings.provider].find(item => item[0] === settings.voice)?.[1].split(' · ')[0] ?? settings.voice;
   const model = settings.analysis_api === 'ollama' ? settings.ollama_model : settings.analysis_model;
   const destination = settings.analysis_api === 'ollama' ? '' : settings.analysis_base;
   const failed = state?.status === 'FAILED';
   const name = doc?.name.replace(/\.pdf$/i, '');
-  const activeSection = doc?.sections.reduce((selected, section) => section.index <= index ? section.index : selected, -1);
+  const activeSection = useMemo(() => doc?.sections.reduce((selected, section) =>
+    section.index <= index ? section.index : selected, -1), [doc?.sections, index]);
   const captions = doc?.caption_references[index]?.map(target => doc.captions[target]) ?? [];
   const locate = (spans: Span[]) => setLocation([...spans]);
   return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><img src="/listenpdf.png" alt="" /><strong>ListenPDF</strong></div>
-      <button className="primary import" disabled={opening} onClick={() => setShowImport(true)}><span aria-hidden="true">＋</span> {t('Import PDF')}</button>
-      <div className="library">
-        <div className="library-tabs">
-          <button aria-pressed={!later} onClick={() => setLater(false)}>{t('Library')}</button>
-          <button aria-pressed={later} onClick={() => setLater(true)}>{t('Listen later')} · {queue.length}</button>
-        </div>
-        {visibleDocuments.length === 0 && <p className="quiet">{t(later ? 'Queue is empty' : 'No documents yet')}</p>}
-        {visibleDocuments.map((item, ordinal) => <div className="library-row" key={item.id}>
-          <button className={'library-item' + (doc?.id === item.id ? ' selected' : '')}
-          title={item.name} disabled={opening} onClick={() => void openDocument({ doc: item.id })}>
-          <span>{item.name}</span>{item.last_segment > 0 && <small>{t('Last played · Segment {segment}', { segment: item.last_segment })}</small>}
-          </button>
-          <div className="order-buttons">
-            {later && <>
-              <button title={t('Move up')} disabled={sorting || !ordinal} onClick={() => void updateQueue(item.id, 'up')}>↑</button>
-              <button title={t('Move down')} disabled={sorting || ordinal === visibleDocuments.length - 1}
-                onClick={() => void updateQueue(item.id, 'down')}>↓</button>
-            </>}
-            <button title={t(queue.includes(item.id) ? 'Remove from queue' : 'Add to queue')} disabled={sorting || opening}
-              onClick={() => void updateQueue(item.id, queue.includes(item.id) ? 'remove' : 'add')}>
-              {queue.includes(item.id) ? later ? '×' : '✓' : '＋'}
-            </button>
-          </div>
-        </div>)}
-      </div>
-      <button className="settings-button" onClick={() => setShowSettings(true)} disabled={opening || changingVoice}>⚙ <span>{t('Settings')}</span></button>
-    </aside>
+    <LibrarySidebar documents={documents} queue={queue} selectedId={doc?.id} language={settings.ui_language}
+      opening={opening} sorting={sorting} changingVoice={changingVoice}
+      onOpen={id => void openDocument({ doc: id })} onQueue={updateQueue}
+      onImport={() => setShowImport(true)} onSettings={() => setShowSettings(true)} />
     <section className="workspace">
       {doc && <header className="document-header">
         <div><h1>{name}</h1><p>{t('{pages} · {segments} · {voice} · {speed}× synthesis', {
@@ -821,29 +791,8 @@ function App() {
       </div>}
     </section>
     {dragging && <div className="drop-indicator">{t('Drop to import PDF')}</div>}
-    <dialog ref={exportDialog} className="card import-dialog" aria-labelledby="export-title">
-      <form method="dialog">
-        <div className="heading-row"><h2 id="export-title">{t('Export')}</h2><button aria-label={t('Close')}>×</button></div>
-        <button className="export-option" type="button" onClick={() => void exportAudio(false)}>
-          <strong>{t('Export MP3')}</strong><span className="quiet">{t('One audio file for any MP3 player.')}</span>
-        </button>
-        <button className="export-option" type="button" onClick={() => void exportAudio(true)}>
-          <strong>{t('Offline listening pack')} · ZIP</strong>
-          <span className="quiet">{t('Unzip and open index.html for audio with timed text, chapters and your current position. Includes MP3 and LRC.')}</span>
-        </button>
-        {settings.provider === 'kokoro' && <button className="export-option" type="button" disabled={!modelReady}
-          onClick={() => void exportAudio(false, true)}>
-          <strong>{t('Prepare offline audio')}</strong>
-          <span className="quiet">{t('Fill the Kokoro cache for continuous playback without creating a second file.')}</span>
-        </button>}
-        <label className="export-option"><strong>{t('Import listening progress')}</strong>
-          <span className="quiet">{t('Choose ListenPDF-progress.json saved from the offline player.')}</span>
-          <input type="file" accept=".json" onChange={event => {
-            void importProgress(event.target.files?.[0]); event.target.value = '';
-          }} />
-        </label>
-      </form>
-    </dialog>
+    <ExportDialog dialogRef={exportDialog} language={settings.ui_language} provider={settings.provider}
+      modelReady={modelReady} onExport={exportAudio} onImportProgress={importProgress} />
     {editing && current && <NarrationDialog chunk={current} language={settings.ui_language} apply={applyNarration}
       close={() => { setEditing(false); if (resumeAfterEdit.current) void startPlayback(index); }} />}
     {showImport && <ImportDialog language={settings.ui_language} busy={opening} chooseFile={choose}

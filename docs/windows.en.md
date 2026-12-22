@@ -6,8 +6,11 @@ See [Quick start](../README.en.md#quick-start) for the desktop download and [Run
 
 ## Verification
 
+Install the dependencies in [Run from source](../README.en.md#run-from-source) first. Use Node.js 22.13 or later for the tests below. `npm test` checks TypeScript types and playback order, including skipped passages, reordered captions, and document boundaries.
+
 ~~~powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+npm test
 npm run build
 cargo check --manifest-path src-tauri/Cargo.toml --locked
 ~~~

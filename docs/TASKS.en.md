@@ -2,6 +2,12 @@
 
 [简体中文](TASKS.md) · **English**
 
+## Source review after 0.5.0
+
+The library sidebar, export dialog, and playback navigation now live in separate modules. Navigation computes neighboring segments from the current paragraphs and caption order and reuses them as the playback clock advances. See the [Windows development guide](windows.en.md#verification) to repeat the checks. All 53 backend tests, four navigation tests, TypeScript checks, and the Vite build passed.
+
+An isolated library verified English and Mandarin speech, offline export, progress transfer, and restart recovery with both the source and the existing Windows engine. Browser checks used a simulated desktop bridge for the sidebar, queue ordering, and export options. The README screenshots use a sample PDF, the real parser, and Windows speech. This review did not produce a new desktop package.
+
 ## Implementation status
 
 | Step | Work | Evidence |
@@ -24,7 +30,7 @@ The figure-reference and terminology build passed cross-page navigation and capt
 
 The Chinese preview passed 31 backend tests, TypeScript, Vite, and the Windows development build. MinerU extracted Chinese, English, numbers, and coordinates from an image-only scan in about 104 seconds. Edge synthesis and FFmpeg decoding confirmed Guy for English and Yunxi for Mandarin.
 
-The combined test build paired the desktop development build with a newly packaged Windows engine. A cold start with `--zotero-pdf` opened a PDF with Chinese characters in its path. The same window received another PDF and reopened the original. All 31 backend tests and the frontend build passed again. The `ListenPDF-Zotero-0.2.0.xpi` archive matched the source and passed integrity checks. Simulated handoffs worked with both Zotero 7’s legacy menu and the newer menu. See the [plugin instructions](integrations/zotero/README.en.md) for manual XPI installation.
+The combined test build paired the desktop development build with a newly packaged Windows engine. A cold start with `--zotero-pdf` opened a PDF with Chinese characters in its path. The same window received another PDF and reopened the original. All 31 backend tests and the frontend build passed again. The `ListenPDF-Zotero-0.2.0.xpi` archive matched the source and passed integrity checks. Simulated handoffs worked with both Zotero 7’s legacy menu and the newer menu. See the [plugin instructions](../integrations/zotero/README.en.md) for manual XPI installation.
 
 Zotero 10.0.8 rejected plugin 0.2.0 because the manifest lacked `applications.zotero.update_url`. With the corrected manifest, the same installation API in an isolated profile installed and enabled 0.2.1 and wrote the XPI under `extensions`. The packaging script now rejects manifests without an HTTPS update URL.
 
@@ -42,7 +48,7 @@ The **0.3.1** Windows ZIP passed TypeScript, Vite, the Rust release build, and f
 
 ## 0.4.0 local verification
 
-All 37 backend tests, TypeScript, Vite, and the Windows x64 release build passed. The default GNU-linked executable initially exited at startup. After switching to Rust’s LLVM linker, checks confirmed the title, window responsiveness, and engine startup and exit both in staging and at the path configured in Zotero. See the [Windows development guide](docs/windows.en.md).
+All 37 backend tests, TypeScript, Vite, and the Windows x64 release build passed. The default GNU-linked executable initially exited at startup. After switching to Rust’s LLVM linker, checks confirmed the title, window responsiveness, and engine startup and exit both in staging and at the path configured in Zotero. See the [Windows development guide](windows.en.md).
 
 The standalone engine used Edge to synthesize and decode 16.49 seconds of English speech from a sample. After changing the first paragraph to Chinese and skipping the second, the offline pack contained 8.69 seconds of audio and two timed entries. Edits and progress survived a restart. An isolated Edge test used the built frontend, simulated desktop APIs, and the standalone engine to check source text, editing, consecutive skips, restoring defaults, and export. The extracted player passed position, navigation, and highlighting checks on desktop and in a simulated 360 × 740 touch viewport. File access, background playback, and lock-screen playback on a physical Android device remained untested. This version was not published on GitHub.
 
@@ -93,4 +99,4 @@ The test machine had 16 logical cores. With two fixed English samples, the first
 | P3 | Bookmarks and listening queue | Version 0.5.0 supports paragraph and caption bookmarks, resume within a segment, and adding, ordering, and removing queued documents. |
 | Undecided | Automatic sync, macOS, and iPhone | Evaluate progress and bookmark sync after verifying Windows and Android handoff. Apple platforms need test devices or community contributors. |
 | Optional | Group documents without clear sections | A configured model can suggest topics for up to 12 upcoming segments. The preview supports jumps while preserving the original segmentation. |
-| Optional | Cloud and local model extensions | Version 0.5.0 supports OpenAI-compatible speech, OpenAI-compatible and Anthropic-compatible explanations, Ollama, configurable base URLs, and Windows Credential Manager. See [configuration](docs/windows.en.md) and [tests](tests/test_services.py). Live cloud tests require a chosen service and credentials. |
+| Optional | Cloud and local model extensions | Version 0.5.0 supports OpenAI-compatible speech, OpenAI-compatible and Anthropic-compatible explanations, Ollama, configurable base URLs, and Windows Credential Manager. See [configuration](windows.en.md) and [tests](../tests/test_services.py). Live cloud tests require a chosen service and credentials. |

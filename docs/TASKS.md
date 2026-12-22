@@ -2,6 +2,12 @@
 
 **简体中文** · [English](TASKS.en.md)
 
+## 0.5.0 发布后的源码检查
+
+文库侧栏、导出窗口和播放导航已从主界面拆出。播放导航按当前段落和图注顺序预先计算前后段，播放计时更新时复用结果。运行 [Windows 开发说明](windows.md#验证) 中的检查可复测。53 项后端测试、4 项导航测试、TypeScript 和 Vite 构建通过。
+
+用独立文库分别验证了源码和原有 Windows 引擎的中英文朗读、离线导出、进度交接与重启恢复。浏览器测试使用模拟的桌面接口，检查了侧栏、待听排序和导出选项。首页截图使用自制 PDF、真实解析和系统语音。此次未重新打包桌面应用。
+
 ## 任务状态
 
 | 顺序 | 任务及依赖 | 当前证据 |
@@ -24,7 +30,7 @@ arXiv 和 Zotero 开发版通过 21 项后端测试、TypeScript、Vite、插件
 
 中文预览版通过 31 项后端测试、TypeScript、Vite 和 Windows 开发构建。纯图片中文样本经实际 MinerU 识别，约 104 秒得到中文、英文、数字和原文坐标。实际 Edge 合成和 FFmpeg 解码验证英文使用 Guy，中文使用云希。
 
-整合验收版合并当前桌面开发构建和新打包的 Windows 引擎。验收时用 `--zotero-pdf` 冷启动打开含中文路径的自制 PDF，在同一窗口收到另一份 PDF，并重新打开原文档。31 项后端测试和前端构建再次通过。`ListenPDF-Zotero-0.2.0.xpi` 已校验压缩包完整性及源码一致性，模拟 Zotero 7 旧菜单和新版菜单交接均通过。常规 XPI 安装由用户在 Zotero 中验收，步骤见 [插件说明](integrations/zotero/README.md)。
+整合验收版合并当前桌面开发构建和新打包的 Windows 引擎。验收时用 `--zotero-pdf` 冷启动打开含中文路径的自制 PDF，在同一窗口收到另一份 PDF，并重新打开原文档。31 项后端测试和前端构建再次通过。`ListenPDF-Zotero-0.2.0.xpi` 已校验压缩包完整性及源码一致性，模拟 Zotero 7 旧菜单和新版菜单交接均通过。常规 XPI 安装由用户在 Zotero 中验收，步骤见 [插件说明](../integrations/zotero/README.md)。
 
 Zotero 10.0.8 安装器拒绝了缺少 `applications.zotero.update_url` 的 0.2.0。修复清单后，使用独立配置调用同一安装 API，确认 0.2.1 安装、启用，并在该配置的 `extensions` 目录写入 XPI。打包脚本会拒绝缺少 HTTPS 更新地址的清单。
 
@@ -42,7 +48,7 @@ Windows 验收版窗口沿用正式标题 `ListenPDF`。验收版改为 Windows 
 
 ## 0.4.0 本机验收
 
-37 项后端测试通过。TypeScript、Vite 和 Windows x64 发布构建通过。首次 GNU 默认链接产物在启动时异常退出，改用 Rust 自带的 LLVM 链接器后，在暂存目录和 Zotero 原路径均已验证窗口标题、响应和内置引擎启动及退出。复现说明见 [Windows 开发说明](docs/windows.md)。
+37 项后端测试通过。TypeScript、Vite 和 Windows x64 发布构建通过。首次 GNU 默认链接产物在启动时异常退出，改用 Rust 自带的 LLVM 链接器后，在暂存目录和 Zotero 原路径均已验证窗口标题、响应和内置引擎启动及退出。复现说明见 [Windows 开发说明](windows.md)。
 
 独立引擎使用自制样本和 Edge 实际合成并解码 16.49 秒英文 MP3。修正第一段为中文并跳过第二段后，听读包音频为 8.69 秒，歌词包含两段，重启后改动和进度均保留。隔离 Edge 测试使用构建好的前端、模拟桌面接口和独立引擎，验证了查看原文、修改、连续跳段、恢复默认读法和导出。解压后的离线网页在桌面和 360 × 740 模拟触屏下验证了进度定位、跳转和高亮。尚未验证 Android 真机的文件打开、后台与锁屏播放。未发布到 GitHub。
 
@@ -93,4 +99,4 @@ Windows 验收版窗口沿用正式标题 `ListenPDF`。验收版改为 Windows 
 | P3 | 听读书签与轻量待听列表 | 0.5.0 已实现段落及图注书签、段内续播、待听添加、排序和移出。 |
 | 待定 | 自动同步及 macOS、iPhone 版本 | 等 Windows 与 Android 的离线交接得到验证后，评估进度和书签同步。macOS、iPhone 需要可验证的设备或社区贡献者。 |
 | 可选 | 无明确章节文档的语义分段 | 0.5.0 可让已配置的模型为接下来至多 12 段建议主题并跳转。只显示预览，保留原分段。 |
-| 可选 | 云端和本地模型扩展 | 0.5.0 已接入 OpenAI 兼容语音、OpenAI 与 Anthropic 兼容内容解读、Ollama。支持基础地址和 Windows 凭据管理器。示例见[服务配置](docs/windows.md)和[测试](tests/test_services.py)。真实云服务需要用户选择服务及提供密钥。 |
+| 可选 | 云端和本地模型扩展 | 0.5.0 已接入 OpenAI 兼容语音、OpenAI 与 Anthropic 兼容内容解读、Ollama。支持基础地址和 Windows 凭据管理器。示例见[服务配置](windows.md)和[测试](../tests/test_services.py)。真实云服务需要用户选择服务及提供密钥。 |

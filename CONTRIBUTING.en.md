@@ -11,7 +11,7 @@ If you run into a problem while listening to a paper, please open an issue. Tell
 3. Run the checks relevant to your changes. The [Windows development guide](docs/windows.en.md#verification) lists the commands.
 4. Open a pull request describing the change, how you tested it, and any scenarios you still need to verify.
 
-First-time contributors are welcome. You can choose something from the [development log](TASKS.en.md) or propose your own idea.
+First-time contributors are welcome. You can choose something from the [development log](docs/TASKS.en.md) or propose your own idea.
 
 ListenPDF uses the [GNU AGPL-3.0](LICENSE). Make sure you have the right to contribute your changes under this license. When adding third-party code or dependencies, include their sources and licenses.
 

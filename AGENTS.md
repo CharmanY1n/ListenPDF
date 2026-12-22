@@ -2,7 +2,7 @@
 
 **简体中文** · [English](AGENTS.en.md)
 
-- 需求以 SPEC.md 为准，架构选择记录在 DESIGN.md，验证状态记录在 TASKS.md。
+- 需求以 [SPEC](docs/SPEC.md) 为准，架构选择记录在 [DESIGN](docs/DESIGN.md)，验证状态记录在 [TASKS](docs/TASKS.md)。
 - 按依赖小步修改。先为调度、失败恢复、缓存和解析等边界写可重复测试。
 - 复用现有 Tauri、React、Python 架构。将解析、合成与音频 UI 分开。
 - 测试替身用于可重复覆盖异常和状态，真实合成、播放器和安装验收需要运行实际链路。

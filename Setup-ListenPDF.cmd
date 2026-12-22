@@ -11,7 +11,15 @@ if not exist ".venv\Scripts\python.exe" (
 if errorlevel 1 goto setup_failed
 
 echo.
-echo Setup complete. Open listenpdf.exe to start ListenPDF.
+echo Python dependencies installed.
+if exist "listenpdf.exe" (
+    echo Open listenpdf.exe to start ListenPDF.
+) else (
+    echo For development, install the prerequisites listed in README.md.
+    echo Then run npm ci and npm run tauri dev from this folder.
+    echo For the ready-to-run Windows app, download the ZIP from:
+    echo https://github.com/CharmanY1n/ListenPDF/releases/latest
+)
 pause
 popd
 exit /b 0

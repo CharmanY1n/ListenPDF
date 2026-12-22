@@ -6,13 +6,15 @@
 
 [Download for Windows x64](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-0.5.0-windows-x64.zip) · [Download the Zotero plugin](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-Zotero-0.2.3.xpi) · [All releases](https://github.com/CharmanY1n/ListenPDF/releases) · [Run from source](#run-from-source)
 
-![ListenPDF highlights the second paragraph in the PDF, shows the narration on the right, and displays playback progress at the bottom.](docs/images/reading.png)
+![ListenPDF highlights the current passage in the PDF, shows the matching text on the right, and tracks playback below.](docs/images/reading.png)
 
 ## Quick start
 
 1. Download the Windows x64 ZIP and **extract the entire archive** to a folder you plan to keep. Leave `engine` and `WebView2Loader.dll` beside `listenpdf.exe`. Double-click `listenpdf.exe` to start. The package includes Python and uses [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) for the interface.
 2. Drag a PDF into the window and press Play. To start partway through, click a paragraph in the PDF or choose a section from the list.
-3. Open **Settings** to change the interface language, voice, and speed. Choose **Academic** for papers or **Original** to hear the text as extracted.
+3. Open **Settings** to change the interface language, voice, and speed. Choose **Academic** for papers or **Original** to hear the text as extracted. To listen offline, select **Windows · Local** and use an installed system voice.
+
+You can start with a PDF and no API key. Install the optional plugin below if you keep your papers in Zotero.
 
 ### Open a PDF from Zotero
 
@@ -58,7 +60,7 @@ Documents, progress, and cached audio stay on your computer. An offline pack con
 
 ## Run from source
 
-Install Python 3.13, Node.js 22, stable Rust, Visual Studio C++ Build Tools, and WebView2. Run these commands in PowerShell from the repository root.
+Install Python 3.13, Node.js 22.13 or later, stable Rust, Visual Studio C++ Build Tools, and WebView2. Run these commands in PowerShell from the repository root.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -70,10 +72,11 @@ npm run tauri dev
 ### Code map
 
 - The [desktop interface](src/main.tsx) and [PDF viewer](src/PdfViewer.tsx) handle playback and highlighting. The [Tauri host](src-tauri/src/main.rs) manages the window and engine process.
+- The [library sidebar](src/LibrarySidebar.tsx) manages the queue, [playback navigation](src/playback.ts) handles skipped passages and caption order, and the [export dialog](src/ExportDialog.tsx) offers audio, listening packs, and progress handoff.
 - The [Python backend](backend/main.py) connects [paper parsing](backend/pdf_reader.py), [speech engines](backend/providers.py), and [offline listening packs](backend/listening_pack.py).
 - The [Zotero plugin](integrations/zotero/README.en.md) opens a PDF from your library in the desktop app.
 
-[Build and test](docs/windows.en.md#verification) · [Product specification](SPEC.en.md) · [Technical design](DESIGN.en.md) · [Development progress](TASKS.en.md) · [Working agreements](AGENTS.en.md)
+[Build and test](docs/windows.en.md#verification) · [Product specification](docs/SPEC.en.md) · [Technical design](docs/DESIGN.en.md) · [Development progress](docs/TASKS.en.md) · [Working agreements](AGENTS.en.md)
 
 ## Contributing
 
