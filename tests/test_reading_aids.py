@@ -5,7 +5,7 @@ import unittest
 import pymupdf
 
 from backend.library import Library
-from backend.reading_aids import caption_references, explain_term
+from backend.reading_aids import caption_references, citation_order, explain_term
 
 
 def chunk(text, page, paragraph=0):
@@ -13,6 +13,15 @@ def chunk(text, page, paragraph=0):
 
 
 class ReadingAidsTests(unittest.TestCase):
+    def test_captions_move_once_after_first_audible_reference(self):
+        items = [chunk("Figure 2: Results.", 1), chunk("See Figure 2 and Table 1.", 2),
+                 chunk("Ordinary text.", 3), chunk("See Table 1 again.", 4),
+                 chunk("Table 1: Numbers.", 5), chunk("Continued.", 5)]
+        _, refs = caption_references(items)
+        self.assertEqual(citation_order(items, refs), [1, 0, 4, 5, 2, 3])
+        items[1]["skipped"] = True
+        self.assertEqual(citation_order(items, refs), list(range(6)))
+
     def test_cross_page_caption_reference_deduplicates_and_keeps_continuation(self):
         chunks = [
             chunk("See Fig. 1a, Figure 1, and Table 2.", 1),

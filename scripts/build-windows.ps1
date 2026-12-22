@@ -14,6 +14,7 @@ try {
         "--noconfirm", "--onedir", "--console", "--name", "listenpdf-engine",
         "--paths", ".", "--distpath", "src-tauri/binaries", "--workpath", ".tools/pyinstaller",
         "--specpath", ".tools", "--collect-data", "imageio_ffmpeg", "--collect-data", "kokoro_onnx",
+        "--hidden-import", "win32timezone",
         "--collect-all", "espeakng_loader",
         "--copy-metadata", "edge-tts", "--copy-metadata", "kokoro-onnx",
         "--recursive-copy-metadata", "phonemizer", "backend/main.py"

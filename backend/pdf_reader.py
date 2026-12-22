@@ -115,6 +115,22 @@ def mark_paper_front_matter(blocks, width, height):
 
 def reading_order(blocks, width):
     middle = width * 0.5
+    # Look for a sustained gutter on asymmetric pages. Short labels and
+    # isolated indents cannot establish a second column by themselves.
+    rows = [b.bbox for b in blocks if b.bbox[2] - b.bbox[0] >= width * .21]
+    anchors = sorted(box[0] for box in rows if .34 * width <= box[0] <= .68 * width)
+    candidates = []
+    for start in dict.fromkeys(round(x / width, 2) * width for x in anchors):
+        right_rows = [box for box in rows if abs(box[0] - start) < .018 * width]
+        left_rows = [box for box in rows if box[0] < width * .22 and .015 * width < start - box[2] < .13 * width]
+        if min(len(left_rows), len(right_rows)) < 2:
+            continue
+        if (max(b[3] for b in left_rows) > min(b[1] for b in right_rows)
+                and max(b[3] for b in right_rows) > min(b[1] for b in left_rows)):
+            gutter = (max(b[2] for b in left_rows) + min(b[0] for b in right_rows)) / 2
+            candidates.append((min(len(left_rows), len(right_rows)), -abs(gutter - middle), gutter))
+    if candidates and abs(max(candidates)[2] - middle) > .04 * width:
+        middle = max(candidates)[2]
     left, right, spanning = [], [], []
     for block in blocks:
         if block.bbox[2] <= middle + width * 0.015:

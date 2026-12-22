@@ -3,6 +3,7 @@ import { translator, type Language } from './i18n';
 import { call, message, waitForOperation, type ImportRequest, type PaperResult } from './library';
 
 const importErrors = [
+  'No readable article. Try pasting the text.', 'Enter 1 to 200,000 characters of plain text.',
   'Enter a public PDF link or DOI.', 'Only public links can be imported.',
   'The link redirects too many times.', 'This PDF is larger than 100 MB.',
   'Could not download this link. Check the address or try again.', 'Could not open the source in your browser.',
@@ -12,7 +13,7 @@ const importErrors = [
   'Select a PDF attachment from the Zotero results.', 'This Zotero PDF is not available locally. Download it in Zotero first.',
 ] as const;
 
-const sources = [['file', 'File or link'], ['arxiv', 'arXiv'], ['zotero', 'Zotero']] as const;
+const sources = [['file', 'File or link'], ['arxiv', 'arXiv'], ['zotero', 'Zotero'], ['text', 'Text']] as const;
 type Source = typeof sources[number][0];
 
 type Props = {
@@ -34,7 +35,7 @@ export function ImportDialog({ language, busy, chooseFile, importPdf, close }: P
   const t = translator(language);
   const pending = busy || searching;
   const knownError = importErrors.find(item => item === error);
-  const inputLabel = mode === 'file' ? 'Public PDF link or DOI'
+  const inputLabel = mode === 'file' ? 'PDF or article URL, DOI or ChinaXiv ID'
     : mode === 'arxiv' ? 'Title, author, or arXiv ID' : 'Title or author in My Library';
 
   useEffect(() => {
@@ -61,6 +62,10 @@ export function ImportDialog({ language, busy, chooseFile, importPdf, close }: P
   async function submit() {
     const query = value.trim();
     if (!query || pending) return;
+    if (mode === 'text') {
+      await importSelection({ text: query });
+      return;
+    }
     if (mode === 'file') {
       await importSelection({ value: query });
       return;
@@ -90,15 +95,31 @@ export function ImportDialog({ language, busy, chooseFile, importPdf, close }: P
           onClick={() => { if (key !== mode) { setMode(key); resetInput(''); } }}>{t(label)}</button>)}
       </div>
       {mode === 'file' && <button type="button" disabled={pending} onClick={() => void chooseFile()}>{t('Choose a PDF file')}</button>}
-      <div className="import-link">
+      {mode === 'text' ? <div className="import-link">
+        <label htmlFor="paste">{t('Paste text or choose a UTF-8 TXT file')}</label>
+        <input type="file" accept=".txt,text/plain" disabled={pending} onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file) return;
+          if (file.size > 800000) { setError('Enter 1 to 200,000 characters of plain text.'); return; }
+          setSearching(true);
+          void file.text().then(resetInput).catch(reason => setError(message(reason))).finally(() => setSearching(false));
+        }} />
+        <textarea id="paste" rows={7} disabled={pending} value={value} onChange={event => resetInput(event.target.value)} />
+        <p className="quiet">{t('A local PDF will be created for reading.')}</p>
+        <button type="submit" className="primary" disabled={pending || !value.trim()}>{t('Import')}</button>
+      </div> : <div className="import-link">
         <label htmlFor="pdf-link">{t(inputLabel)}</label>
         <div className="button-row">
           <input id="pdf-link" value={value} spellCheck={false} autoComplete="off" disabled={pending}
             onChange={event => resetInput(event.target.value)} />
           <button type="submit" className="primary" disabled={pending || !value.trim()}>{t(mode === 'file' ? 'Import link' : 'Search')}</button>
         </div>
-      </div>
-      {searching && <p className="quiet" role="status">{t('Searching…')}</p>}
+      </div>}
+      {mode === 'file' && <button type="button" className="portal" disabled={pending} onClick={() => {
+        void call('open_import_source', { url: 'https://chinaxiv.org/user/advancesearch.htm' }).catch(reason => setError(message(reason)));
+      }}>{t('Search ChinaXiv in browser')} ↗</button>}
+      {searching && mode !== 'text' && <p className="quiet" role="status">{t('Searching…')}</p>}
       {busy && <p className="quiet" role="status">{t(mode === 'file' ? 'Checking link and preparing PDF…' : 'Preparing PDF…')}</p>}
       {error && <p className="error-text" role="alert">{knownError ? t(knownError) : error}</p>}
       {results && (results.length ? <ul className="import-results" aria-label={t('Search results')}>
@@ -119,6 +140,8 @@ export function ImportDialog({ language, busy, chooseFile, importPdf, close }: P
       </ul> : <p className="quiet" role="status">{t('No matching PDFs found.')}</p>)}
       {source && <div className="source-fallback">
         <p className="quiet">{t(error ? 'Open the source to view or download it.' : 'No public PDF found. Open the source to view or download it.')}</p>
+        {mode === 'file' && !error && <button type="button" disabled={pending}
+          onClick={() => void importSelection({ url: source }, source)}>{t('Extract public article text')}</button>}
         <button type="button" title={source} onClick={() => {
           void call('open_import_source', { url: source }).catch(reason => setError(message(reason)));
         }}>{t('Open source in browser')}</button>

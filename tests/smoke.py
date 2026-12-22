@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 import imageio_ffmpeg
 import pymupdf
@@ -107,13 +108,28 @@ def smoke(engine, model):
                 assert hits == 3
                 print(f"{provider}: first audio {first_latency:.2f}s, decoded first segment {first_duration:.2f}s, "
                       f"cold RTF {first_latency / first_duration:.2f}, export {total_duration:.2f}s, cache {hits}/3")
-            client.call("save", doc=args["id"], profile=args["profile"], position=1, seconds=1.2)
+            key = {"id": args["id"], "profile": args["profile"]}
+            client.call("edit_narration", **key, index=0, text="这是修改后的朗读文本。", skipped=False)
+            client.call("edit_narration", **key, index=1, text=None, skipped=True)
+            client.call("save", doc=args["id"], profile=args["profile"], position=2, seconds=1.2)
+            pack = scratch / "听读包.zip"
+            client.operation("export", destination=str(pack), pack=True, **args, provider="edge", voice="en-US-GuyNeural")
+            with zipfile.ZipFile(pack) as bundle:
+                assert not bundle.testzip()
+                lyrics = bundle.read("listen.lrc").decode("utf-8").splitlines()
+                assert len(lyrics) == 2 and "这是修改后的朗读文本。" in lyrics[0]
+                assert "An exported file" in lyrics[1]
+                audio = scratch / "listen.mp3"
+                audio.write_bytes(bundle.read("listen.mp3"))
+                print(f"Corrected Mandarin + English offline pack: {verify_audio(audio):.2f}s.")
         finally:
             client.close()
         client = Client(engine, data)
         try:
             restored = client.operation("prepare", doc=document["id"])
-            assert restored["progress"] == {"position": 1, "seconds": 1.2}
+            assert restored["progress"] == {"position": 2, "seconds": 1.2}
+            assert restored["chunks"][0]["override"] == "这是修改后的朗读文本。"
+            assert restored["chunks"][1]["skipped"]
             print("SQLite playback position survived sidecar restart.")
         finally:
             client.close()

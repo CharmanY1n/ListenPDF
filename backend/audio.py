@@ -9,6 +9,8 @@ from typing import Protocol
 from backend.language import chinese_text
 
 
+WINDOWS_LANGUAGE_PAIRS = {"zh-CN": "en-US", "en-US": "zh-CN"}
+
 EDGE_LANGUAGE_PAIRS = {
     "en-US-GuyNeural": "zh-CN-YunxiNeural",
     "zh-CN-YunxiNeural": "en-US-GuyNeural",
@@ -28,6 +30,8 @@ class SpeechConfig:
         voices = {
             "edge": ("en-US-GuyNeural", "en-US-JennyNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"),
             "kokoro": ("am_michael", "af_heart"),
+            "windows": WINDOWS_LANGUAGE_PAIRS,
+            "api": ("custom",),
         }
         if self.voice not in voices.get(self.provider, ()):
             raise ValueError("Choose a voice supported by the selected engine.")
@@ -37,11 +41,12 @@ class SpeechConfig:
             raise ValueError("Invalid automatic voice setting.")
 
     def for_text(self, text):
-        if not self.auto_voice or self.provider != "edge":
+        if not self.auto_voice or self.provider not in ("edge", "windows"):
             return self
+        pairs = WINDOWS_LANGUAGE_PAIRS if self.provider == "windows" else EDGE_LANGUAGE_PAIRS
         voice = self.voice
-        if chinese_text(text) != voice.startswith("zh-CN-") and any(character.isalpha() for character in text):
-            voice = EDGE_LANGUAGE_PAIRS[voice]
+        if chinese_text(text) != voice.startswith("zh-CN") and any(character.isalpha() for character in text):
+            voice = pairs[voice]
         return SpeechConfig(self.provider, voice, self.speed)
 
     def supports(self, text):
@@ -111,6 +116,7 @@ class Scheduler:
         self.config = None
         self.session = None
         self.cursor = 0
+        self.order, self.ranks = [], {}
         self.worker = None
         self.in_flight = None
         self.active = False
@@ -125,13 +131,18 @@ class Scheduler:
         if self.record:
             self.record(self.session, index, self.states[index])
 
-    async def start(self, session, texts, config, index):
+    async def start(self, session, texts, config, index, order=None):
         await self.stop()
+        self.order = list(range(len(texts))) if order is None else order
+        self.ranks = {position: rank for rank, position in enumerate(self.order)}
         self.session, self.texts, self.config = session, texts, config
         self.states = []
         self.revision = 0
         self.changed_at = [0] * len(texts)
         for position, text in enumerate(texts):
+            if text is None:
+                self.states.append({"index": position, "status": "SKIPPED", "path": None, "error": None})
+                continue
             path = self.cache.lookup(text, config)
             self.states.append({"index": position, "status": "READY" if path else "PENDING",
                                 "path": str(path) if path else None, "error": None})
@@ -143,12 +154,19 @@ class Scheduler:
             return
         self.cursor = index
         if self.in_flight is not None and (self.in_flight not in self.positions()
-                or (index < self.in_flight and self.states[index]["status"] in {"PENDING", "CANCELLED"})):
+                or (self.ranks[index] < self.ranks[self.in_flight] and self.states[index]["status"] in {"PENDING", "CANCELLED"})):
             await self.cancel_worker()
         self.kick()
 
     def positions(self):
-        return range(self.cursor, min(len(self.texts), self.cursor + self.window))
+        positions = []
+        for rank in range(self.ranks.get(self.cursor, 0), len(self.order)):
+            index = self.order[rank]
+            if self.texts[index] is not None:
+                positions.append(index)
+                if len(positions) >= self.window:
+                    break
+        return positions
 
     def kick(self):
         if self.active and (self.worker is None or self.worker.done()):

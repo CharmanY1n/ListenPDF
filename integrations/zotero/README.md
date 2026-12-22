@@ -6,7 +6,7 @@
 
 1. 在 Zotero 打开「工具 → 插件」，将 `ListenPDF-Zotero-0.2.3.xpi` 拖到插件窗口，或在齿轮菜单中选择从文件安装。
 2. 在文库列表中右键文献或 PDF 附件，再选择「用 ListenPDF 收听」。文献下有一份 PDF 时，可以直接右键文献标题。有多份 PDF 时，展开文献，右键你要听的已下载附件。
-3. 第一次使用时，选择已经完成配置的 `listenpdf.exe`。若之前选过旧版本，在 Zotero 的「设置 → 高级 → 配置编辑器」中重置 `extensions.zotero.listenpdf.executable`，再点一次右键菜单选择新位置。
+3. 第一次使用时，选择 Windows 下载包完整解压后的 `listenpdf.exe`。若之前选过旧版本，在 Zotero 的「设置 → 高级 → 配置编辑器」中重置 `extensions.zotero.listenpdf.executable`，再点一次右键菜单选择新位置。
 
 ## 从源码打包
 

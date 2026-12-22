@@ -1,3 +1,4 @@
+pywin32==311; sys_platform == "win32"
 PyMuPDF==1.28.2
 edge-tts==7.3.1
 imageio-ffmpeg==0.8.2

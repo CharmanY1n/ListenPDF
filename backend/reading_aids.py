@@ -73,6 +73,28 @@ def caption_references(chunks):
     return {index: captions[index] for index in used}, references
 
 
+def citation_order(chunks, references):
+    """Move each unambiguous caption (including continuations) exactly once."""
+    after, moved = {}, set()
+    for index, targets in references.items():
+        if chunks[index].get("skipped"):
+            continue
+        for target in targets:
+            if target in moved:
+                continue
+            found = find_caption(chunks, target)
+            if found:
+                group = range(target, found[1])
+                after.setdefault(index, []).extend(group)
+                moved.update(group)
+    order = []
+    for index in range(len(chunks)):
+        if index not in moved:
+            order.append(index)
+            order.extend(after.get(index, []))
+    return order
+
+
 def abbreviation_expansion(text, term):
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{1,11}", term) or not any(char.isupper() for char in term):
         return None

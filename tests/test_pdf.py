@@ -15,6 +15,18 @@ class PdfTests(unittest.TestCase):
             pdf.save(path)
             return parse_pdf(path, mode)
 
+    def test_off_center_columns_keep_full_width_heading(self):
+        from backend.pdf_reader import Paragraph, reading_order
+        blocks = [Paragraph(1, i, box, []) for i, box in enumerate([
+            (50, 20, 545, 36), (50, 60, 215, 86), (242, 60, 540, 90),
+            (50, 110, 212, 138), (242, 115, 544, 138),
+        ])]
+        ordered, paired = reading_order(blocks, 600)
+        self.assertTrue(paired)
+        self.assertEqual([b.number for b in ordered], [0, 1, 3, 2, 4])
+        # A centered heading and a few indents are not a pair of columns.
+        self.assertFalse(reading_order(blocks[:3], 600)[1])
+
     def test_two_columns_and_reference_rules(self):
         def write(pdf):
             page = pdf.new_page()

@@ -59,6 +59,12 @@ class AudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(SpeechConfig("edge", "zh-CN-YunxiNeural", 85, True).for_text("123").voice,
                          "zh-CN-YunxiNeural")
 
+    def test_windows_voice_routing(self):
+        config = SpeechConfig("windows", "en-US", 90, True)
+        self.assertEqual(config.for_text("这是一段中文。"), SpeechConfig("windows", "zh-CN", 90))
+        self.assertEqual(config.for_text("English text.").voice, "en-US")
+        self.assertEqual(SpeechConfig("windows", "zh-CN", 85).for_text("Hello.").voice, "zh-CN")
+
     async def test_chinese_kokoro_does_not_reuse_an_english_voice_or_switch_engines(self):
         text = "中文不应通过英文语音合成。"
         local = SpeechConfig("kokoro", "am_michael", 85, True)
@@ -66,6 +72,15 @@ class AudioTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "Kokoro currently reads English"):
             await self.cache.get(text, local)
         self.assertEqual(self.voice.calls, [])
+
+    async def test_reordered_prefetch_keeps_original_indices(self):
+        await self.scheduler.start(1, ["caption", "one", "two"], self.config, 1, order=[1, 0, 2])
+        (await self.gate("one")).set()
+        (await self.gate("caption")).set()
+        await self.wait_for(0, "READY")
+        self.assertEqual(self.voice.calls, ["one", "caption"])
+        await self.scheduler.focus(0)
+        (await self.gate("two")).set()
 
     async def test_first_audio_before_next_and_bounded_lookahead(self):
         await self.scheduler.start(1, ["one", "two", "three"], self.config, 0)

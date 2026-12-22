@@ -20,15 +20,15 @@ MODELS = {
 MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/"
 
 
-async def ffmpeg(*args, data=None):
+async def ffmpeg(*args, data=None, capture=False, cwd=None):
     process = await asyncio.create_subprocess_exec(
         imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error", "-y",
         *map(str, args), stdin=asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        stdout=asyncio.subprocess.PIPE if capture else asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), cwd=cwd,
     )
     try:
-        _, error = await process.communicate(data)
+        output, error = await process.communicate(data)
     except asyncio.CancelledError:
         if process.returncode is None:
             process.kill()
@@ -36,6 +36,7 @@ async def ffmpeg(*args, data=None):
         raise
     if process.returncode:
         raise RuntimeError(error.decode("utf-8", errors="replace").strip() or "FFmpeg failed.")
+    return output
 
 
 async def merge_mp3(paths, destination):
@@ -48,7 +49,9 @@ async def merge_mp3(paths, destination):
         with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as file:
             temporary = Path(file.name)
         try:
-            await ffmpeg("-f", "concat", "-safe", "1", "-i", manifest, "-c:a", "copy", "-f", "mp3", temporary)
+            # Absolute concat URLs containing '#' truncate the cache path in FFmpeg.
+            await ffmpeg("-f", "concat", "-safe", "1", "-i", manifest.name, "-c:a", "copy", "-f", "mp3",
+                         temporary.resolve(), cwd=manifest.parent)
             temporary.replace(destination)
         finally:
             temporary.unlink(missing_ok=True)
@@ -68,6 +71,47 @@ class EdgeProvider:
         except (TimeoutError, OSError, aiohttp.ClientError, edge_tts.exceptions.NoAudioReceived) as error:
             detail = str(error).strip()
             raise RuntimeError(f"Edge speech service unavailable. Check the connection and retry. {detail}") from error
+
+
+class WindowsProvider:
+    revision = "windows-sapi/v1"
+
+    @staticmethod
+    def render(text, language):
+        if os.name != "nt":
+            raise ValueError("Windows speech requires Windows.")
+        import pythoncom
+        from win32com.client.dynamic import Dispatch
+
+        pythoncom.CoInitialize()
+        voice = tokens = stream = selected = None
+        try:
+            voice = Dispatch("SAPI.SpVoice")
+            tokens = voice.GetVoices()
+            code = "804" if language == "zh-CN" else "409"
+            selected = next((tokens.Item(i) for i in range(tokens.Count)
+                             if code in tokens.Item(i).GetAttribute("Language").split(";")), None)
+            if selected is None:
+                raise ValueError("Install the selected Windows speech language or switch to Edge.")
+            voice.Voice = selected
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "voice.wav"
+                stream = Dispatch("SAPI.SpFileStream")
+                stream.Open(str(path), 3, False)
+                try:
+                    voice.AudioOutputStream = stream
+                    voice.Speak(text, 16)  # SVSFIsNotXML: always treat document text as plain text.
+                finally:
+                    stream.Close()
+                return path.read_bytes()
+        finally:
+            voice = tokens = stream = selected = None
+            pythoncom.CoUninitialize()
+
+    async def generate(self, text, output, config):
+        samples = await asyncio.to_thread(self.render, text, config.voice)
+        await ffmpeg("-f", "wav", "-i", "pipe:0", "-af", f"atempo={config.speed / 100}",
+                     "-ar", 24000, "-ac", 1, "-c:a", "libmp3lame", "-q:a", 3, "-f", "mp3", output, data=samples)
 
 
 class KokoroProvider:

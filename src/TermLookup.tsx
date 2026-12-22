@@ -16,10 +16,11 @@ type Props = {
   language: Language;
   model: string;
   modelPort: number;
+  destination: string;
   onLocate: (spans: Span[]) => void;
 };
 
-export function TermLookup({ pdf, index, text, language, model, modelPort, onLocate }: Props) {
+export function TermLookup({ pdf, index, text, language, model, modelPort, destination, onLocate }: Props) {
   const article = useRef<HTMLElement>(null);
   const origin = useRef(index);
   const resultsVersion = useRef(0);
@@ -45,7 +46,7 @@ export function TermLookup({ pdf, index, text, language, model, modelPort, onLoc
     setModelError('');
     setModelAnswer(undefined);
     return cancelModel;
-  }, [model, modelPort]);
+  }, [model, modelPort, destination, language]);
 
   function setTerm(value: string) {
     cancelModel();
@@ -96,6 +97,7 @@ export function TermLookup({ pdf, index, text, language, model, modelPort, onLoc
 
   async function lookupWithModel() {
     if (!model || result !== null || modelRequest.current) return;
+    if (destination && !window.confirm(t('Send this text to {host}?', { host: destination }))) return;
     const request: { token?: string } = {};
     modelRequest.current = request;
     setModelBusy(true);
@@ -134,9 +136,9 @@ export function TermLookup({ pdf, index, text, language, model, modelPort, onLoc
       {result === null && <p role="status">{t('No explicit explanation found in this PDF.')}</p>}
       {result === null && model && <div className="reading-excerpt">
         {modelBusy ? <button type="button" onClick={() => { cancelModel(); setModelBusy(false); }}>{t('Cancel model request')}</button>
-          : <button type="button" onClick={() => void lookupWithModel()}>{t('Ask local Ollama model')}</button>}
+          : <button type="button" onClick={() => void lookupWithModel()}>{t(destination ? 'Ask configured model' : 'Ask local Ollama model')}</button>}
         {modelBusy && <p role="status" className="quiet">{t('Generating explanation…')}</p>}
-        {modelError && <p role="alert" className="error-text">{knownModelError ? t(knownModelError) : t('Ollama could not complete the request.')}</p>}
+        {modelError && <p role="alert" className="error-text">{knownModelError ? t(knownModelError) : t('Model request failed. Check the service, model and key.')}</p>}
         {modelAnswer && <div role="status">
           <p className="quiet">{t('Model explanation · {model}', { model: modelAnswer.model })}</p>
           <p>{modelAnswer.text}</p>
