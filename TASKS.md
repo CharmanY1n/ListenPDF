@@ -1,5 +1,7 @@
 # ListenPDF 实施与验收记录
 
+**简体中文** · [English](TASKS.en.md)
+
 ## 任务状态
 
 | 顺序 | 任务及依赖 | 当前证据 |
@@ -91,4 +93,4 @@ Windows 验收版窗口沿用正式标题 `ListenPDF`。验收版改为 Windows 
 | P3 | 听读书签与轻量待听列表 | 0.5.0 已实现段落及图注书签、段内续播、待听添加、排序和移出。 |
 | 待定 | 自动同步及 macOS、iPhone 版本 | 等 Windows 与 Android 的离线交接得到验证后，评估进度和书签同步。macOS、iPhone 需要可验证的设备或社区贡献者。 |
 | 可选 | 无明确章节文档的语义分段 | 0.5.0 可让已配置的模型为接下来至多 12 段建议主题并跳转。只显示预览，保留原分段。 |
-| 可选 | 云端和本地模型扩展 | 0.5.0 已接入 OpenAI 兼容语音、OpenAI 与 Anthropic 兼容内容解读、Ollama。支持基础地址和 Windows 凭据管理器。示例见 docs/windows.md 和 tests/test_services.py。真实云服务需要用户选择服务及提供密钥。 |
+| 可选 | 云端和本地模型扩展 | 0.5.0 已接入 OpenAI 兼容语音、OpenAI 与 Anthropic 兼容内容解读、Ollama。支持基础地址和 Windows 凭据管理器。示例见[服务配置](docs/windows.md)和[测试](tests/test_services.py)。真实云服务需要用户选择服务及提供密钥。 |

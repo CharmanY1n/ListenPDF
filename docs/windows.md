@@ -1,5 +1,7 @@
 # Windows 开发说明
 
+**简体中文** · [English](windows.en.md)
+
 桌面下载和首次配置见 [快速开始](../README.md#快速开始)。开发环境见 [从源码运行](../README.md#从源码运行)。下列命令在项目根目录的 PowerShell 中运行。
 
 ## 验证

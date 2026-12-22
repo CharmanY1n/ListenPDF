@@ -1,5 +1,7 @@
 # ListenPDF Windows 产品规格
 
+**简体中文** · [English](SPEC.en.md)
+
 ListenPDF 是为听论文和长文设计的 PDF 听读工具。PDF 视图用于对照原文、定位和恢复收听。默认使用 Edge 的 Guy 声音，合成速度为 0.85×，播放器倍率为 1×。文档和播放进度保存在本机。
 
 ## 验收标准

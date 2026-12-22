@@ -1,5 +1,7 @@
 # ListenPDF
 
+**简体中文** · [English](README.en.md)
+
 **点一下论文里想听的段落，跟着声音看原文。** ListenPDF 是一款 Windows 中英文 PDF 听读应用。你可以从 Zotero 打开一篇论文，跳到实验部分，边听边对照高亮的段落。出门前导出音频，回来后接着读。
 
 [下载 Windows x64 版](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-0.5.0-windows-x64.zip) · [下载 Zotero 插件](https://github.com/CharmanY1n/ListenPDF/releases/download/v0.5.0/ListenPDF-Zotero-0.2.3.xpi) · [全部版本](https://github.com/CharmanY1n/ListenPDF/releases) · [从源码运行](#从源码运行)
@@ -71,7 +73,7 @@ npm run tauri dev
 - [Python 后端](backend/main.py) 串联 [论文解析](backend/pdf_reader.py)、[语音引擎](backend/providers.py) 和 [离线听读包](backend/listening_pack.py)。
 - [Zotero 插件](integrations/zotero/README.md) 把文库中的 PDF 交给桌面程序打开。
 
-[构建与测试](docs/windows.md#验证) · [技术设计](DESIGN.md) · [开发进度](TASKS.md)
+[构建与测试](docs/windows.md#验证) · [产品规格](SPEC.md) · [技术设计](DESIGN.md) · [开发进度](TASKS.md) · [协作约定](AGENTS.md)
 
 ## 一起开发
 

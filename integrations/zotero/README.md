@@ -1,5 +1,7 @@
 # ListenPDF 的 Zotero 插件
 
+**简体中文** · [English](README.en.md)
+
 插件面向 Windows。清单支持 Zotero 7.0 至 10.0.x，已在 Zotero 10.0.8 验证安装和 PDF 交接。 [下载桌面版和 XPI](https://github.com/CharmanY1n/ListenPDF/releases/latest)
 
 ## 安装与使用

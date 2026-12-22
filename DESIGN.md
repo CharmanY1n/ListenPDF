@@ -1,5 +1,7 @@
 # ListenPDF 技术设计
 
+**简体中文** · [English](DESIGN.en.md)
+
 ## 运行时
 
 保留 Tauri 2、React、TypeScript、PyMuPDF 与 Python。Rust 管理一个无窗口 Python 子进程。Tauri 命令通过标准输入输出的 UTF-8 JSON 行与子进程通信。应用数据目录仅开放文档副本与音频缓存给 WebView 的资产协议。文件对话框和拖放由桌面窗口处理。React 负责播放和 PDF.js 文档渲染。布局沿用现有 CSS，体量小，已有主题可直接扩展。
